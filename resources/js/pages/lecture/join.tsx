@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { show } from '@/actions/App/Http/Controllers/LectureController';
 import { architectureTitle } from './architecture-scenes';
 import { FinuslugiLogo } from './brand';
+import { institutionsTitle } from './institutions-scenes';
 import {
     isPortraitQuestion,
     portraitHint,
@@ -27,7 +28,12 @@ export default function Join({ room: initialRoom }: { room: Room }) {
     }
 
     const question = room.question;
-    const title = room.deck ? architectureTitle : 'Деньги. Рынок. Вы.';
+    const title =
+        room.deck === 'institutions'
+            ? institutionsTitle
+            : room.deck === 'architecture'
+              ? architectureTitle
+              : 'Деньги. Рынок. Вы.';
     const submitted = room.myVote !== null;
     const survey = question ? isPortraitQuestion(question.id) : false;
     const results = room.revealed && !survey;

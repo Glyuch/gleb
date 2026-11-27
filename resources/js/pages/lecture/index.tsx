@@ -13,7 +13,10 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { presenter } from '@/actions/App/Http/Controllers/LectureController';
+import {
+    presenter,
+    show,
+} from '@/actions/App/Http/Controllers/LectureController';
 import {
     ArchitectureCards,
     ArchitectureComparison,
@@ -31,6 +34,13 @@ import {
 } from './architecture-scenes';
 import AudiencePortrait from './audience-portrait';
 import { FinuslugiLogo } from './brand';
+import {
+    institutionsBlocks,
+    institutionsScenes,
+    institutionsTitle,
+    institutionsPdf,
+} from './institutions-scenes';
+import InstitutionsSlide from './institutions-slide';
 import {
     Funding,
     Goals,
@@ -52,6 +62,40 @@ import {
 import type { LectureProps, Room } from './types';
 import { usePresentation } from './use-presentation';
 import './lecture.css';
+
+const decks = {
+    literacy: {
+        title: 'Деньги. Рынок. Вы.',
+        scenes: literacyScenes,
+        blocks: literacyBlocks,
+        sources: literacySources,
+        duration: 40,
+    },
+    architecture: {
+        title: architectureTitle,
+        scenes: architectureScenes,
+        blocks: architectureBlocks,
+        sources: architectureSources,
+        duration: architectureDuration,
+    },
+    institutions: {
+        title: institutionsTitle,
+        scenes: institutionsScenes,
+        blocks: institutionsBlocks,
+        sources: [
+            ['Презентация Глеба Юченкова · PDF', institutionsPdf],
+            [
+                'Первая часть · интерактивная карта рынка',
+                show.url({ deck: 'architecture' }) + '#slide-4',
+            ],
+            ...architectureSources.slice(0, 3),
+        ],
+        duration: institutionsScenes.reduce(
+            (sum, scene) => sum + scene.minutes,
+            0,
+        ),
+    },
+};
 
 function Cover({ room }: { room: Room | null }) {
     return (
@@ -123,10 +167,9 @@ function Lecture({
     room: initialRoom,
     createRoomUrl,
 }: LectureProps) {
-    const scenes = deck ? architectureScenes : literacyScenes;
-    const blocks = deck ? architectureBlocks : literacyBlocks;
-    const sources = deck ? architectureSources : literacySources;
-    const duration = deck ? architectureDuration : 40;
+    const { title, scenes, blocks, sources, duration } =
+        decks[deck ?? 'literacy'];
+    const institutions = deck === 'institutions';
     const [scale, setScale] = useState(1);
     const [panel, setPanel] = useState(false);
     const [notes, setNotes] = useState(false);
@@ -328,12 +371,7 @@ function Lecture({
 
     return (
         <>
-            <Head
-                title={
-                    (deck ? architectureTitle : 'Деньги. Рынок. Вы.') +
-                    ' — интерактивная лекция'
-                }
-            />
+            <Head title={title + ' — интерактивная лекция'} />
             <div className={'lecture-shell' + (clicker ? ' clicker-mode' : '')}>
                 <main
                     className="lecture-stage"
@@ -424,10 +462,28 @@ function Lecture({
                         </div>
                     </header>
                     <section
-                        className={'lecture-slide slide-' + scene.kind}
+                        className={
+                            'lecture-slide ' +
+                            (institutions
+                                ? 'institutions-slide'
+                                : 'slide-' + scene.kind)
+                        }
                         aria-label={'Слайд ' + (slide + 1)}
                     >
-                        {scene.kind === 'cover' ? (
+                        {institutions ? (
+                            <InstitutionsSlide
+                                key={slide}
+                                page={slide + 1}
+                                scene={institutionsScenes[slide]}
+                                question={question}
+                                room={room}
+                                isPresenter={isPresenter}
+                                busy={controlsBusy}
+                                onAction={action}
+                                clicker={clicker}
+                                step={step}
+                            />
+                        ) : scene.kind === 'cover' ? (
                             deck ? (
                                 <ArchitectureCover
                                     room={clicker ? room : null}
@@ -1002,9 +1058,9 @@ function Lecture({
                                     <X />
                                 </button>
                                 <h2>
-                                    {deck
+                                    {deck === 'architecture'
                                         ? 'Две части по 60 минут'
-                                        : 'Маршрут на 40 минут'}
+                                        : 'Маршрут на ' + duration + ' минут'}
                                 </h2>
                                 <div>
                                     {scenes.map((s, i) => (
@@ -1045,7 +1101,9 @@ function Lecture({
                                 </button>
                                 <h2>Материалы и источники</h2>
                                 <p>
-                                    {deck ? (
+                                    {institutions ? (
+                                        'Презентация Глеба Юченкова и материалы к обсуждению институтов финансового рынка.'
+                                    ) : deck ? (
                                         'В основе — лекции Глеба Юченкова об институциональном устройстве рынка и инфраструктуре четырёх сегментов. Кейс финтех-витрины использует рамку из лекции о корпорациях и стартапах.'
                                     ) : (
                                         <>
@@ -1124,9 +1182,12 @@ function Lecture({
                                         </>
                                     )}
                                     вопрос и QR → открыть голосование → закрыть
-                                    → показать результаты. Карта и примеры
-                                    раскрываются тем же кликером. На финальном
-                                    слайде следующее нажатие завершит эфир.
+                                    → показать результаты.{' '}
+                                    {institutions
+                                        ? 'Ссылки «Из первой части» открываются в другой вкладке.'
+                                        : 'Карта и примеры раскрываются тем же кликером.'}{' '}
+                                    На финальном слайде следующее нажатие
+                                    завершит эфир.
                                 </p>
                                 <p className="fine">
                                     Рабочий формат — 1920 × 1080. Встроенный

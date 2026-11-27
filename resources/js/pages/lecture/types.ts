@@ -7,7 +7,7 @@ export type Question = {
 };
 export type Room = {
     code: string;
-    deck: 'architecture' | null;
+    deck: 'architecture' | 'institutions' | null;
     expiresAt: string;
     joinUrl: string;
     qrUrl: string;

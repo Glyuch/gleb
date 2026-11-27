@@ -22,15 +22,15 @@ use Illuminate\Support\Facades\Route;
 
 Route::inertia('/', 'welcome')->name('home');
 
-Route::get('/lecture/{deck?}', [LectureController::class, 'show'])->where('deck', 'architecture')->name('lecture');
+Route::get('/lecture/{deck?}', [LectureController::class, 'show'])->whereIn('deck', ['architecture', 'institutions'])->name('lecture');
 Route::get('/lecture/join/{code}', [LectureController::class, 'join'])->where('code', '[A-Z2-9]{6}')->name('lecture.join');
 Route::get('/lecture/rooms/{code}/state', [LectureController::class, 'state'])->where('code', '[A-Z2-9]{6}')->name('lecture.state');
 Route::get('/lecture/rooms/{code}/qr.svg', [LectureController::class, 'qr'])->where('code', '[A-Z2-9]{6}')->name('lecture.qr');
 Route::post('/lecture/rooms/{code}/vote', [LectureController::class, 'vote'])->where('code', '[A-Z2-9]{6}')->name('lecture.vote');
 
 Route::middleware(['auth', 'admin'])->group(function () {
-    Route::get('/admin/lecture/{deck?}', [LectureController::class, 'presenter'])->where('deck', 'architecture')->name('lecture.presenter');
-    Route::post('/admin/lecture/rooms/{deck?}', [LectureController::class, 'create'])->where('deck', 'architecture')->name('lecture.rooms.store')->block(10, 3);
+    Route::get('/admin/lecture/{deck?}', [LectureController::class, 'presenter'])->whereIn('deck', ['architecture', 'institutions'])->name('lecture.presenter');
+    Route::post('/admin/lecture/rooms/{deck?}', [LectureController::class, 'create'])->whereIn('deck', ['architecture', 'institutions'])->name('lecture.rooms.store')->block(10, 3);
     Route::patch('/admin/lecture/rooms/{code}', [LectureController::class, 'update'])->where('code', '[A-Z2-9]{6}')->name('lecture.rooms.update');
 });
 

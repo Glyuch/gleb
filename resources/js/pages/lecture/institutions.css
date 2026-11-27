@@ -1,0 +1,68 @@
+.lecture-slide.institutions-slide {
+    padding: 0 40px;
+}
+.institutions-page {
+    height: 100%;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) 47px;
+}
+.institutions-projection {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 0;
+}
+.institutions-original {
+    height: 100%;
+    width: 100%;
+    min-width: 0;
+    object-fit: contain;
+}
+.institutions-join {
+    flex: 0 0 200px;
+    display: grid;
+    justify-items: center;
+    gap: 7px;
+    font-size: 18px;
+    text-align: center;
+    color: #45434e;
+}
+.institutions-join img {
+    width: 175px;
+    height: 175px;
+}
+.institutions-join strong {
+    font-size: 32px;
+    letter-spacing: 0.08em;
+}
+.institutions-links {
+    display: flex;
+    align-items: center;
+    gap: 34px;
+    padding: 0 32px;
+    font-size: 21px;
+    color: #48475b;
+}
+.institutions-links a,
+.institutions-links button,
+.institutions-vote button {
+    text-underline-offset: 4px;
+}
+.institutions-links a:hover,
+.institutions-links button:hover {
+    text-decoration: underline;
+}
+.institutions-links button,
+.institutions-vote .slide-heading button {
+    color: #5046a3;
+    font-weight: 600;
+}
+.institutions-pdf {
+    margin-left: auto;
+}
+.institutions-vote {
+    padding: 36px 40px 0;
+}
+.institutions-vote .slide-heading {
+    height: 175px;
+}

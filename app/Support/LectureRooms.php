@@ -37,13 +37,17 @@ class LectureRooms
     /** @return array<string, Question> */
     public function questions(?string $deck = null): array
     {
-        return config($deck === 'architecture' ? 'lecture-architecture.questions' : 'lecture.questions');
+        return config(match ($deck) {
+            'architecture' => 'lecture-architecture.questions',
+            'institutions' => 'lecture-institutions.questions',
+            default => 'lecture.questions',
+        });
     }
 
     /** @return list<string> */
     public function questionIds(): array
     {
-        return array_keys($this->questions() + $this->questions('architecture'));
+        return array_keys($this->questions() + $this->questions('architecture') + $this->questions('institutions'));
     }
 
     /** @return list<array{id: string, text: string, options: list<string>}> */

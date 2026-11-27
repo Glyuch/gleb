@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { scenes } from '../../resources/js/pages/lecture/scenes.ts';
 import { architectureScenes } from '../../resources/js/pages/lecture/architecture-scenes.ts';
+import { institutionsScenes } from '../../resources/js/pages/lecture/institutions-scenes.ts';
 import * as flow from '../../resources/js/pages/lecture/presentation.ts';
 
 const firstMapSlide = scenes.findIndex((scene) => scene.kind === 'map');
@@ -51,6 +52,35 @@ test('architecture has two hour-long topics and revisits the map for settlement'
         2,
     );
     assert.equal(secondTopic.at(-1).kind, 'finish');
+});
+
+test('the standalone lecture preserves its original pages and links into the first topic', () => {
+    assert.equal(institutionsScenes.length, 17);
+    assert.equal(
+        institutionsScenes.reduce((total, scene) => total + scene.minutes, 0),
+        60,
+    );
+    assert.equal(institutionsScenes.at(-1).kind, 'finish');
+    assert.deepEqual(
+        institutionsScenes
+            .filter((scene) => scene.poll)
+            .map((scene) => scene.poll),
+        ['institutions_influence', 'institutions_ecosystem'],
+    );
+    for (const [index, scene] of institutionsScenes.entries()) {
+        const page = String(index + 1).padStart(2, '0');
+        const image = readFileSync(
+            new URL(
+                '../../public/media/institutions/' + page + '.svg',
+                import.meta.url,
+            ),
+            'utf8',
+        );
+        assert.match(image, /<svg /);
+        if (scene.recap)
+            assert.ok(architectureScenes[scene.recap.slide - 1].block < 2);
+        if (scene.poll) assert.equal(flow.stepCount(scene), 4);
+    }
 });
 
 test('the revised deck omits the cashflow quiz and financial statements scenes', () => {
