@@ -20,10 +20,15 @@ export function stepCount(scene: Scene): number {
         return scene.stage === 7 ? 16 : 1;
     }
 
+    if (scene.kind === 'architecture-sequence') {
+        return scene.cards?.length ?? 1;
+    }
+
     return (
         (
             {
                 poll: 4,
+                'architecture-netting': 2,
                 goals: 3,
                 calculator: 3,
                 platform: 4,

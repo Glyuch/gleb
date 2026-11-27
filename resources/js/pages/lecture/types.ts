@@ -7,6 +7,7 @@ export type Question = {
 };
 export type Room = {
     code: string;
+    deck: 'architecture' | null;
     expiresAt: string;
     joinUrl: string;
     qrUrl: string;
@@ -25,6 +26,7 @@ export type Room = {
     portrait?: { questionId: string; counts: number[]; totalVotes: number }[];
 };
 export type LectureProps = {
+    deck: Room['deck'];
     isPresenter: boolean;
     questions: Question[];
     room: Room | null;

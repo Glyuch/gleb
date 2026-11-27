@@ -3,11 +3,43 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { scenes } from '../../resources/js/pages/lecture/scenes.ts';
+import { architectureScenes } from '../../resources/js/pages/lecture/architecture-scenes.ts';
 import * as flow from '../../resources/js/pages/lecture/presentation.ts';
 
 const firstMapSlide = scenes.findIndex((scene) => scene.kind === 'map');
 const portraitSlide = scenes.findIndex((scene) => scene.kind === 'portrait');
 const quizSlide = scenes.findIndex((scene) => scene.poll === 'exchange');
+
+test('architecture has two hour-long topics and revisits the map for settlement', () => {
+    const firstTopic = architectureScenes.filter((scene) => scene.block < 2);
+    const secondTopic = architectureScenes.filter((scene) => scene.block === 2);
+    assert.equal(
+        firstTopic.reduce((sum, scene) => sum + scene.minutes, 0),
+        60,
+    );
+    assert.equal(
+        secondTopic.reduce((sum, scene) => sum + scene.minutes, 0),
+        60,
+    );
+    assert.deepEqual(
+        firstTopic
+            .filter((scene) => scene.kind === 'map')
+            .map((scene) => scene.stage),
+        [0, 1, 2, 3, 4, 5, 6],
+    );
+    assert.equal(secondTopic.find((scene) => scene.kind === 'map').stage, 7);
+    const sequence = secondTopic.find(
+        (scene) => scene.kind === 'architecture-sequence',
+    );
+    assert.equal(flow.stepCount(sequence), sequence.cards.length);
+    assert.equal(
+        flow.stepCount(
+            secondTopic.find((scene) => scene.kind === 'architecture-netting'),
+        ),
+        2,
+    );
+    assert.equal(secondTopic.at(-1).kind, 'finish');
+});
 
 test('the revised deck omits the cashflow quiz and financial statements scenes', () => {
     assert.equal(scenes.length, 25);
@@ -251,7 +283,14 @@ function harness(initialRoom, handler, savedEntries = []) {
         sent,
         render() {
             cursor = 0;
-            return exports.usePresentation(room, send, '/create', true);
+            return exports.usePresentation(
+                room,
+                send,
+                '/create',
+                true,
+                scenes,
+                null,
+            );
         },
     };
 }

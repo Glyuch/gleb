@@ -6,6 +6,7 @@ export type Scene = {
     minutes: number;
     stage?: number;
     poll?: string;
+    cards?: [title: string, detail: string][];
     notes: string;
 };
 export const scenes: Scene[] = [

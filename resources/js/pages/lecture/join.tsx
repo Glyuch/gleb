@@ -2,6 +2,7 @@ import { Head, Link } from '@inertiajs/react';
 import { ArrowRight, Check, Radio, ShieldCheck } from 'lucide-react';
 import { useEffect } from 'react';
 import { show } from '@/actions/App/Http/Controllers/LectureController';
+import { architectureTitle } from './architecture-scenes';
 import { FinuslugiLogo } from './brand';
 import {
     isPortraitQuestion,
@@ -26,6 +27,7 @@ export default function Join({ room: initialRoom }: { room: Room }) {
     }
 
     const question = room.question;
+    const title = room.deck ? architectureTitle : 'Деньги. Рынок. Вы.';
     const submitted = room.myVote !== null;
     const survey = question ? isPortraitQuestion(question.id) : false;
     const results = room.revealed && !survey;
@@ -35,14 +37,14 @@ export default function Join({ room: initialRoom }: { room: Room }) {
 
     return (
         <>
-            <Head title="Голосование — Деньги. Рынок. Вы." />
+            <Head title={'Голосование — ' + title} />
             <main className="audience-page">
                 <header>
                     <FinuslugiLogo />
                     <span className="room-badge">{room.code}</span>
                 </header>
                 <div className="audience-intro">
-                    <span className="eyebrow">Деньги. Рынок. Вы.</span>
+                    <span className="eyebrow">{title}</span>
                     <div className="audience-status">
                         <span className={room.open ? 'live-dot' : 'idle-dot'} />
                         {room.ended
@@ -62,7 +64,12 @@ export default function Join({ room: initialRoom }: { room: Room }) {
                             Карта рынка и материалы остаются доступны после
                             лекции.
                         </p>
-                        <Link className="primary-button" href={show.url()}>
+                        <Link
+                            className="primary-button"
+                            href={show.url(
+                                room.deck ? { deck: room.deck } : undefined,
+                            )}
+                        >
                             Открыть презентацию <ArrowRight />
                         </Link>
                         <a href="https://school.moex.com/courses/investicii-s-nulya">

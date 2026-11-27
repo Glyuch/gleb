@@ -83,6 +83,75 @@ it('does not publish answer keys in the public presentation props', function () 
         ->missing('questions.1.explanation'));
 });
 
+it('serves the architecture deck and reuses only the matching presenter room', function () {
+    $this->get('/lecture/architecture')->assertInertia(fn (Assert $page) => $page
+        ->component('lecture/index', false)
+        ->where('deck', 'architecture')
+        ->where('isPresenter', false)
+        ->has('questions', 6)
+        ->where('questions.0.id', 'architecture_diagnostic')
+        ->missing('questions.0.correctIndex'));
+    $this->get('/lecture/unknown')->assertNotFound();
+    $this->get('/admin/lecture/architecture')->assertRedirect('/login');
+    $this->postJson('/admin/lecture/rooms/architecture')->assertUnauthorized();
+
+    $this->actingAs(lectureOwner());
+    $original = $this->postJson('/admin/lecture/rooms')->assertCreated()->json('code');
+    $architecture = $this->postJson('/admin/lecture/rooms/architecture', ['reuse' => true])
+        ->assertCreated()->assertJsonPath('deck', 'architecture')->json('code');
+    expect($architecture)->not->toBe($original);
+    $this->postJson('/admin/lecture/rooms/architecture', ['reuse' => true])
+        ->assertOk()->assertJsonPath('code', $architecture);
+    $this->postJson('/admin/lecture/rooms', ['reuse' => true])
+        ->assertOk()->assertJsonPath('code', $original);
+    $this->get('/admin/lecture/architecture')->assertInertia(fn (Assert $page) => $page
+        ->component('lecture/index', false)
+        ->where('deck', 'architecture')
+        ->where('isPresenter', true)
+        ->where('room.code', $architecture)
+        ->where('createRoomUrl', route('lecture.rooms.store', ['deck' => 'architecture'])));
+});
+
+it('opens architecture polls in the shared audience flow and rejects other decks questions', function () {
+    $owner = lectureOwner();
+    $rooms = app(LectureRooms::class);
+    $original = $rooms->create($owner);
+    $architecture = $rooms->create($owner, 'architecture');
+    $manage = route('lecture.rooms.update', ['code' => $architecture['code']]);
+    $vote = route('lecture.vote', ['code' => $architecture['code']]);
+    $state = route('lecture.state', ['code' => $architecture['code']]);
+    $command = ['action' => 'present', 'phase' => 'open'];
+    $questionId = 'architecture_netting';
+
+    $this->actingAs($owner);
+    $this->patchJson($manage, $command + ['questionId' => 'exchange', 'commandId' => Str::uuid()->toString()])
+        ->assertUnprocessable();
+    $this->patchJson($manage, ['action' => 'present', 'phase' => 'portrait', 'commandId' => Str::uuid()->toString()])
+        ->assertUnprocessable();
+    $this->patchJson(route('lecture.rooms.update', ['code' => $original['code']]), [
+        'action' => 'question',
+        'questionId' => $questionId,
+    ])->assertUnprocessable();
+    $revision = $this->patchJson($manage, $command + ['questionId' => $questionId, 'commandId' => Str::uuid()->toString()])
+        ->assertOk()->assertJsonPath('open', true)->assertJsonPath('question.id', $questionId)->json('revision');
+
+    auth()->logout();
+    $this->get(route('lecture.join', ['code' => $architecture['code']]))->assertSuccessful()->assertInertia(fn (Assert $page) => $page
+        ->component('lecture/join', false)
+        ->where('room.deck', 'architecture')
+        ->where('room.question.id', $questionId)
+        ->missing('room.question.correctIndex'));
+    $this->withCookie('lecture_participant', str_repeat('b', 64))
+        ->postJson($vote, ['questionId' => $questionId, 'revision' => $revision, 'option' => 2])
+        ->assertOk()->assertJsonPath('totalVotes', 1)->assertJsonPath('counts', null);
+    $this->actingAs($owner)->patchJson($manage, [
+        'action' => 'present', 'phase' => 'results', 'questionId' => $questionId, 'commandId' => Str::uuid()->toString(),
+    ])->assertOk();
+    auth()->logout();
+    $this->getJson($state)->assertOk()->assertJsonPath('question.correctIndex', 2)
+        ->assertJsonPath('counts', [0, 0, 1, 0]);
+});
+
 it('issues a persistent encrypted participant cookie without registration and renders the QR locally', function () {
     $room = openLectureRoom(lectureOwner());
     $response = $this->get('https://localhost/lecture/join/'.$room['code'])

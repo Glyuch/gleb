@@ -22,58 +22,62 @@ class LectureController extends Controller
 
     public function __construct(private LectureRooms $rooms) {}
 
-    public function show(): Response
+    public function show(?string $deck = null): Response
     {
         return Inertia::render('lecture/index', [
             'isPresenter' => false,
-            'questions' => $this->rooms->publicQuestions(),
+            'deck' => $deck,
+            'questions' => $this->rooms->publicQuestions($deck),
             'room' => null,
             'createRoomUrl' => null,
         ]);
     }
 
-    public function presenter(Request $request): Response
+    public function presenter(Request $request, ?string $deck = null): Response
     {
         $room = null;
-        $code = $request->session()->get('lecture_room');
+        $sessionKey = $this->roomSessionKey($deck);
+        $code = $request->session()->get($sessionKey);
         if (is_string($code)) {
             try {
                 $stored = $this->rooms->get($code);
-                if (! $stored['ended'] && $stored['ownerId'] === (int) $request->user()->id) {
+                if (! $stored['ended'] && $stored['ownerId'] === (int) $request->user()->id && ($stored['deck'] ?? null) === $deck) {
                     $room = $this->rooms->state($stored, null, $request->user());
                 }
             } catch (NotFoundHttpException) {
-                $request->session()->forget('lecture_room');
+                $request->session()->forget($sessionKey);
             }
         }
 
         return Inertia::render('lecture/index', [
             'isPresenter' => true,
-            'questions' => $this->rooms->publicQuestions(),
+            'deck' => $deck,
+            'questions' => $this->rooms->publicQuestions($deck),
             'room' => $room,
-            'createRoomUrl' => route('lecture.rooms.store'),
+            'createRoomUrl' => route('lecture.rooms.store', ['deck' => $deck]),
         ]);
     }
 
-    public function create(Request $request): JsonResponse
+    public function create(Request $request, ?string $deck = null): JsonResponse
     {
         $this->rooms->limit('create:'.$request->user()->id, 10);
         $request->validate(['reuse' => ['sometimes', 'boolean']]);
+        $sessionKey = $this->roomSessionKey($deck);
         if ($request->boolean('reuse')) {
-            $code = $request->session()->get('lecture_room');
+            $code = $request->session()->get($sessionKey);
             if (is_string($code)) {
                 try {
                     $room = $this->rooms->get($code);
-                    if (! $room['ended'] && $room['ownerId'] === (int) $request->user()->id) {
+                    if (! $room['ended'] && $room['ownerId'] === (int) $request->user()->id && ($room['deck'] ?? null) === $deck) {
                         return $this->json($this->rooms->state($room, null, $request->user()));
                     }
                 } catch (NotFoundHttpException) {
-                    $request->session()->forget('lecture_room');
+                    $request->session()->forget($sessionKey);
                 }
             }
         }
-        $room = $this->rooms->create($request->user());
-        $request->session()->put('lecture_room', $room['code']);
+        $room = $this->rooms->create($request->user(), $deck);
+        $request->session()->put($sessionKey, $room['code']);
 
         return $this->json($this->rooms->state($room, null, $request->user()), 201);
     }
@@ -84,7 +88,7 @@ class LectureController extends Controller
             'action' => ['required', Rule::in(['question', 'open', 'close', 'reveal', 'end', 'present'])],
             'commandId' => ['required_if:action,present', 'uuid'],
             'phase' => ['required_if:action,present', Rule::in(['waiting', 'open', 'closed', 'results', 'portrait'])],
-            'questionId' => ['required_if:action,question', 'nullable', Rule::in(array_keys($this->rooms->questions()))],
+            'questionId' => ['required_if:action,question', 'nullable', Rule::in($this->rooms->questionIds())],
         ]);
         $this->rooms->limit('manage:'.$request->user()->id, 120);
         $room = $data['action'] === 'present'
@@ -131,7 +135,7 @@ class LectureController extends Controller
         $this->rooms->limit('vote:'.hash('sha256', $participant), 12);
         $this->rooms->limit('vote-ip:'.hash('sha256', (string) $request->ip()), 3000);
         $data = $request->validate([
-            'questionId' => ['required', 'string', Rule::in(array_keys($this->rooms->questions()))],
+            'questionId' => ['required', 'string', Rule::in($this->rooms->questionIds())],
             'revision' => ['required', 'integer', 'min:0'],
             'option' => ['required', 'integer', 'min:0'],
         ]);
@@ -150,6 +154,11 @@ class LectureController extends Controller
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    private function roomSessionKey(?string $deck): string
+    {
+        return $deck === null ? 'lecture_room' : 'lecture_room_'.$deck;
     }
 
     private function participant(Request $request): ?string

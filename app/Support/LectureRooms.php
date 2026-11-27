@@ -16,7 +16,7 @@ use LogicException;
 
 /**
  * @phpstan-type Poll array{votes: array<string, int>, revealed: bool}
- * @phpstan-type Room array{code: string, ownerId: int, expiresAt: int, questionId: ?string, revision: int, open: bool, ended: bool, polls: array<string, Poll>, commands?: array<string, string>, questions?: array<string, Question>}
+ * @phpstan-type Room array{code: string, deck?: ?string, ownerId: int, expiresAt: int, questionId: ?string, revision: int, open: bool, ended: bool, polls: array<string, Poll>, commands?: array<string, string>, questions?: array<string, Question>}
  * @phpstan-type Question array{text: string, options: list<string>, correctIndex: ?int, explanation: string}
  */
 class LectureRooms
@@ -35,16 +35,22 @@ class LectureRooms
     }
 
     /** @return array<string, Question> */
-    public function questions(): array
+    public function questions(?string $deck = null): array
     {
-        return config('lecture.questions');
+        return config($deck === 'architecture' ? 'lecture-architecture.questions' : 'lecture.questions');
+    }
+
+    /** @return list<string> */
+    public function questionIds(): array
+    {
+        return array_keys($this->questions() + $this->questions('architecture'));
     }
 
     /** @return list<array{id: string, text: string, options: list<string>}> */
-    public function publicQuestions(): array
+    public function publicQuestions(?string $deck = null): array
     {
         $questions = [];
-        foreach ($this->questions() as $id => $question) {
+        foreach ($this->questions($deck) as $id => $question) {
             $questions[] = ['id' => $id, 'text' => $question['text'], 'options' => $question['options']];
         }
 
@@ -52,10 +58,11 @@ class LectureRooms
     }
 
     /** @return Room */
-    public function create(User $owner): array
+    public function create(User $owner, ?string $deck = null): array
     {
         $polls = [];
-        foreach ($this->questions() as $id => $question) {
+        $questions = $this->questions($deck);
+        foreach (array_keys($questions) as $id) {
             $polls[$id] = ['votes' => [], 'revealed' => false];
         }
 
@@ -67,6 +74,7 @@ class LectureRooms
             }
             $room = [
                 'code' => $code,
+                'deck' => $deck,
                 'ownerId' => (int) $owner->id,
                 'expiresAt' => now()->addHours((int) config('lecture.lifetime_hours'))->getTimestamp(),
                 'questionId' => null,
@@ -74,6 +82,7 @@ class LectureRooms
                 'open' => false,
                 'ended' => false,
                 'polls' => $polls,
+                'questions' => $questions,
             ];
         } while (! $this->insert($room));
 
@@ -96,7 +105,8 @@ class LectureRooms
         $room = $state !== null ? json_decode($state, true, flags: JSON_THROW_ON_ERROR) : null;
         abort_unless(is_array($room) && $room['expiresAt'] > now()->timestamp, 404, 'Комната не найдена или срок ее действия истек.');
 
-        foreach (array_keys($this->questions()) as $id) {
+        $room['questions'] = array_replace($this->questions($room['deck'] ?? null), $room['questions'] ?? []);
+        foreach (array_keys($room['questions']) as $id) {
             $room['polls'][$id] ??= ['votes' => [], 'revealed' => false];
         }
 
@@ -165,6 +175,7 @@ class LectureRooms
             abort_unless(in_array($phase, ['waiting', 'open', 'closed', 'results', 'portrait'], true), 422, 'Неизвестная фаза вопроса.');
             abort_unless($questionId !== null || in_array($phase, ['waiting', 'portrait'], true), 422, 'Для этой фазы нужен вопрос.');
             abort_if($phase === 'portrait' && $questionId !== null, 422, 'Общий портрет раскрывается без выбора отдельного вопроса.');
+            abort_if($phase === 'portrait' && isset($room['deck']), 422, 'В этой лекции нет общего портрета.');
             abort_unless($questionId === null || isset($room['polls'][$questionId]), 422, 'Выберите вопрос из списка.');
             abort_if(count($commands) >= 4096, 409, 'Достигнут лимит шагов. Создайте новую комнату.');
 
@@ -204,7 +215,7 @@ class LectureRooms
             $room = $this->get($code);
             abort_if($room['ended'] || ! $room['open'], 409, 'Прием ответов закрыт.');
             abort_unless($room['questionId'] === $questionId && $room['revision'] === $revision, 409, 'Вопрос изменился. Обновите страницу.');
-            $question = $this->questions()[$questionId];
+            $question = $room['questions'][$questionId];
             abort_unless(array_key_exists($option, $question['options']), 422, 'Выберите один из вариантов ответа.');
             $key = hash('sha256', $participant);
             abort_if(isset($room['polls'][$questionId]['votes'][$key]), 409, 'Ваш ответ уже принят.');
@@ -231,8 +242,9 @@ class LectureRooms
         $counts = null;
         $votes = [];
         $revealed = false;
+        $questions = $room['questions'] ?? $this->questions($room['deck'] ?? null);
         if ($id !== null) {
-            $source = $this->questions()[$id];
+            $source = $questions[$id];
             $question = ['id' => $id, 'text' => $source['text'], 'options' => $source['options']];
             $revealed = $room['polls'][$id]['revealed'];
             $votes = $room['polls'][$id]['votes'];
@@ -254,7 +266,7 @@ class LectureRooms
             if ($poll === null || ! $poll['revealed']) {
                 continue;
             }
-            $portraitCounts = array_fill(0, count($this->questions()[$portraitId]['options']), 0);
+            $portraitCounts = array_fill(0, count($questions[$portraitId]['options']), 0);
             foreach ($poll['votes'] as $option) {
                 $portraitCounts[$option]++;
             }
@@ -264,6 +276,7 @@ class LectureRooms
         return [
             'portrait' => $portrait,
             'code' => $room['code'],
+            'deck' => $room['deck'] ?? null,
             'expiresAt' => Carbon::createFromTimestamp($room['expiresAt'])->toIso8601String(),
             'joinUrl' => route('lecture.join', ['code' => $room['code']]),
             'stateUrl' => route('lecture.state', ['code' => $room['code']]),
@@ -304,7 +317,6 @@ class LectureRooms
     /** @param Room $room */
     private function save(array $room): void
     {
-        $room['questions'] = array_replace($this->questions(), $room['questions'] ?? []);
         DB::table('lecture_rooms')->where('code', $room['code'])->update([
             'state' => json_encode($room, JSON_THROW_ON_ERROR),
             'updated_at' => now(),
@@ -314,7 +326,7 @@ class LectureRooms
     /** @param Room $room */
     private function insert(array $room): bool
     {
-        $room['questions'] ??= $this->questions();
+        $room['questions'] ??= $this->questions($room['deck'] ?? null);
 
         return DB::table('lecture_rooms')->insertOrIgnore([
             'code' => $room['code'],

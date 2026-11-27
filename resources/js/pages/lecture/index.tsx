@@ -14,6 +14,21 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { presenter } from '@/actions/App/Http/Controllers/LectureController';
+import {
+    ArchitectureCards,
+    ArchitectureComparison,
+    ArchitectureCover,
+    ArchitectureFinish,
+    ArchitectureNetting,
+    ArchitectureSequence,
+} from './architecture';
+import {
+    architectureBlocks,
+    architectureDuration,
+    architectureScenes,
+    architectureSources,
+    architectureTitle,
+} from './architecture-scenes';
 import AudiencePortrait from './audience-portrait';
 import { FinuslugiLogo } from './brand';
 import {
@@ -29,7 +44,11 @@ import MarketMap from './market-map';
 import Poll from './poll';
 import { clickerDirection, nextCue, stepCount } from './presentation';
 import { formatVoteCount, useLectureRoom } from './room-client';
-import { blocks, scenes, sources } from './scenes';
+import {
+    blocks as literacyBlocks,
+    scenes as literacyScenes,
+    sources as literacySources,
+} from './scenes';
 import type { LectureProps, Room } from './types';
 import { usePresentation } from './use-presentation';
 import './lecture.css';
@@ -93,12 +112,21 @@ function Cover({ room }: { room: Room | null }) {
         </div>
     );
 }
-export default function Lecture({
+export default function LecturePage(props: LectureProps) {
+    return <Lecture key={props.deck ?? 'literacy'} {...props} />;
+}
+
+function Lecture({
+    deck,
     isPresenter,
     questions,
     room: initialRoom,
     createRoomUrl,
 }: LectureProps) {
+    const scenes = deck ? architectureScenes : literacyScenes;
+    const blocks = deck ? architectureBlocks : literacyBlocks;
+    const sources = deck ? architectureSources : literacySources;
+    const duration = deck ? architectureDuration : 40;
     const [scale, setScale] = useState(1);
     const [panel, setPanel] = useState(false);
     const [notes, setNotes] = useState(false);
@@ -109,7 +137,14 @@ export default function Lecture({
     const [fullscreenError, setFullscreenError] = useState('');
     const [endConfirm, setEndConfirm] = useState(false);
     const { room, error, busy, send } = useLectureRoom(initialRoom);
-    const playback = usePresentation(room, send, createRoomUrl, isPresenter);
+    const playback = usePresentation(
+        room,
+        send,
+        createRoomUrl,
+        isPresenter,
+        scenes,
+        deck,
+    );
     const { slide, step, active: clicker, go, move } = playback;
     const [running, setRunning] = useState(playback.active);
     const scene = scenes[slide];
@@ -243,6 +278,7 @@ export default function Lecture({
         panel,
         contents,
         sourceOpen,
+        scenes.length,
         help,
     ]);
     useEffect(() => {
@@ -292,7 +328,12 @@ export default function Lecture({
 
     return (
         <>
-            <Head title="Деньги. Рынок. Вы. — интерактивная лекция" />
+            <Head
+                title={
+                    (deck ? architectureTitle : 'Деньги. Рынок. Вы.') +
+                    ' — интерактивная лекция'
+                }
+            />
             <div className={'lecture-shell' + (clicker ? ' clicker-mode' : '')}>
                 <main
                     className="lecture-stage"
@@ -307,23 +348,27 @@ export default function Lecture({
                             <FinuslugiLogo />
                         </button>
                         <nav aria-label="Блоки презентации">
-                            {[1, 2, 3].map((b) => (
-                                <button
-                                    key={b}
-                                    className={
-                                        scene.block === b ? 'active' : ''
-                                    }
-                                    onClick={() =>
-                                        go(
-                                            scenes.findIndex(
-                                                (s) => s.block === b,
-                                            ),
-                                        )
-                                    }
-                                >
-                                    {blocks[b]}
-                                </button>
-                            ))}
+                            {blocks.slice(1).map((label, index) => {
+                                const b = index + 1;
+
+                                return (
+                                    <button
+                                        key={b}
+                                        className={
+                                            scene.block === b ? 'active' : ''
+                                        }
+                                        onClick={() =>
+                                            go(
+                                                scenes.findIndex(
+                                                    (s) => s.block === b,
+                                                ),
+                                            )
+                                        }
+                                    >
+                                        {label}
+                                    </button>
+                                );
+                            })}
                         </nav>
                         <div className="header-actions">
                             {isPresenter && (!clicker || room?.ended) && (
@@ -368,7 +413,13 @@ export default function Lecture({
                                     Эфир
                                 </button>
                             ) : (
-                                <Link href={presenter.url()}>Ведущему ↗</Link>
+                                <Link
+                                    href={presenter.url(
+                                        deck ? { deck } : undefined,
+                                    )}
+                                >
+                                    Ведущему ↗
+                                </Link>
                             )}
                         </div>
                     </header>
@@ -377,7 +428,13 @@ export default function Lecture({
                         aria-label={'Слайд ' + (slide + 1)}
                     >
                         {scene.kind === 'cover' ? (
-                            <Cover room={clicker ? room : null} />
+                            deck ? (
+                                <ArchitectureCover
+                                    room={clicker ? room : null}
+                                />
+                            ) : (
+                                <Cover room={clicker ? room : null} />
+                            )
                         ) : (
                             <>
                                 <div className="slide-heading">
@@ -388,6 +445,28 @@ export default function Lecture({
                                     <p>{scene.subtitle}</p>
                                 </div>
                                 <div className="slide-body">
+                                    {scene.kind === 'architecture-cards' &&
+                                        scene.cards && (
+                                            <ArchitectureCards
+                                                cards={scene.cards}
+                                            />
+                                        )}
+                                    {scene.kind === 'architecture-sequence' &&
+                                        scene.cards && (
+                                            <ArchitectureSequence
+                                                key={slide}
+                                                cards={scene.cards}
+                                                {...presentationProps}
+                                            />
+                                        )}
+                                    {scene.kind === 'architecture-netting' && (
+                                        <ArchitectureNetting
+                                            {...presentationProps}
+                                        />
+                                    )}
+                                    {scene.kind === 'architecture-compare' && (
+                                        <ArchitectureComparison />
+                                    )}
                                     {scene.kind === 'map' && (
                                         <MarketMap
                                             stage={scene.stage ?? 0}
@@ -466,7 +545,17 @@ export default function Lecture({
                                             </p>
                                         </div>
                                     )}
-                                    {scene.kind === 'finish' && (
+                                    {scene.kind === 'finish' &&
+                                        deck &&
+                                        scene.cards && (
+                                            <ArchitectureFinish
+                                                cards={scene.cards}
+                                                onSources={() =>
+                                                    setSourceOpen(true)
+                                                }
+                                            />
+                                        )}
+                                    {scene.kind === 'finish' && !deck && (
                                         <div className="finish-layout">
                                             <div className="finish-actions">
                                                 <button
@@ -674,10 +763,17 @@ export default function Lecture({
                                 {!clicker && room && !room.ended && (
                                     <div className="launch-explanation">
                                         <p>
-                                            Один запуск — и дальше только
-                                            кликер. В начале — три вопроса
-                                            подряд, затем общие итоги. Каждый
-                                            вопрос открывается автоматически.
+                                            {deck ? (
+                                                'Начните эфир, чтобы показать QR. Кликер открывает голосование, закрывает его и выводит результаты.'
+                                            ) : (
+                                                <>
+                                                    Один запуск — и дальше
+                                                    только кликер. В начале —
+                                                    три вопроса подряд, затем
+                                                    общие итоги. Каждый вопрос
+                                                    открывается автоматически.
+                                                </>
+                                            )}
                                         </p>
                                         <button
                                             className="primary-button"
@@ -700,7 +796,9 @@ export default function Lecture({
                                 <div className="presenter-timer">
                                     <span
                                         className={
-                                            elapsed >= 2400 ? 'coral' : ''
+                                            elapsed >= duration * 60
+                                                ? 'coral'
+                                                : ''
                                         }
                                     >
                                         {timer}
@@ -711,7 +809,7 @@ export default function Lecture({
                                         {running ? <Pause /> : <Play />}
                                         {running ? 'Пауза' : 'Старт'}
                                     </button>
-                                    <small>План · 40:00</small>
+                                    <small>План · {duration}:00</small>
                                 </div>
                                 {!room || room.ended ? (
                                     <>
@@ -903,7 +1001,11 @@ export default function Lecture({
                                 >
                                     <X />
                                 </button>
-                                <h2>Маршрут на 40 минут</h2>
+                                <h2>
+                                    {deck
+                                        ? 'Две части по 60 минут'
+                                        : 'Маршрут на 40 минут'}
+                                </h2>
                                 <div>
                                     {scenes.map((s, i) => (
                                         <button
@@ -943,10 +1045,17 @@ export default function Lecture({
                                 </button>
                                 <h2>Материалы и источники</h2>
                                 <p>
-                                    Карта — по схеме автора в Miro. Блок о
-                                    накоплениях — по четырём предоставленным
-                                    выступлениям. Блок о финансировании бизнеса
-                                    подготовлен для этой лекции.
+                                    {deck ? (
+                                        'В основе — лекции Глеба Юченкова об институциональном устройстве рынка и инфраструктуре четырёх сегментов. Кейс финтех-витрины использует рамку из лекции о корпорациях и стартапах.'
+                                    ) : (
+                                        <>
+                                            Карта — по схеме автора в Miro. Блок
+                                            о накоплениях — по четырём
+                                            предоставленным выступлениям. Блок о
+                                            финансировании бизнеса подготовлен
+                                            для этой лекции.
+                                        </>
+                                    )}
                                 </p>
                                 <div>
                                     {sources.map(([label, url]) => (
@@ -960,15 +1069,18 @@ export default function Lecture({
                                         </a>
                                     ))}
                                 </div>
-                                <p className="fine">
-                                    PDF автора: «Инвестиции в будущее», «Что
-                                    такое ПИФы и зачем они нужны», «Практикум.
-                                    Зачем инвестировать сегодня», «Жизнь с
-                                    комфортом. Инвестируем в будущее». Проверка
-                                    ссылок и условий: 15.11.2026. Материал
-                                    образовательный; расчёты не являются
-                                    прогнозом доходности.
-                                </p>
+                                {!deck && (
+                                    <p className="fine">
+                                        PDF автора: «Инвестиции в будущее», «Что
+                                        такое ПИФы и зачем они нужны»,
+                                        «Практикум. Зачем инвестировать
+                                        сегодня», «Жизнь с комфортом.
+                                        Инвестируем в будущее». Проверка ссылок
+                                        и условий: 15.11.2026. Материал
+                                        образовательный; расчёты не являются
+                                        прогнозом доходности.
+                                    </p>
+                                )}
                             </section>
                         </div>
                     )}
@@ -1000,14 +1112,21 @@ export default function Lecture({
                                     заметки · <kbd>P</kbd> эфир
                                 </p>
                                 <p>
-                                    Нажмите «Начать лекцию» один раз. В начале:
-                                    вопрос 1 → вопрос 2 → вопрос 3 → общие
-                                    итоги. Вопросы открываются автоматически. В
-                                    остальных квизах: вопрос и QR → открыть
-                                    голосование → закрыть → показать результаты.
-                                    Карта и примеры раскрываются тем же
-                                    кликером. На финальном слайде следующее
-                                    нажатие завершит эфир.
+                                    Нажмите «Начать лекцию» один раз.{' '}
+                                    {deck ? (
+                                        'На каждом опросе: '
+                                    ) : (
+                                        <>
+                                            В начале: вопрос 1 → вопрос 2 →
+                                            вопрос 3 → общие итоги. Вопросы
+                                            открываются автоматически. В
+                                            остальных квизах:{' '}
+                                        </>
+                                    )}
+                                    вопрос и QR → открыть голосование → закрыть
+                                    → показать результаты. Карта и примеры
+                                    раскрываются тем же кликером. На финальном
+                                    слайде следующее нажатие завершит эфир.
                                 </p>
                                 <p className="fine">
                                     Рабочий формат — 1920 × 1080. Встроенный

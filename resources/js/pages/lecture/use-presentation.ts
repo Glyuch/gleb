@@ -7,7 +7,7 @@ import {
     presentationTarget,
 } from './presentation';
 import type { Position } from './presentation';
-import { scenes } from './scenes';
+import type { Scene } from './scenes';
 import type { Room } from './types';
 
 type Sender = (
@@ -16,8 +16,7 @@ type Sender = (
     body: object,
 ) => Promise<Room | null>;
 type Pending = { position: Position; body: object };
-const storageKey = 'lecture-clicker-v4';
-function restoredRun(room: Room | null) {
+function restoredRun(room: Room | null, scenes: Scene[], storageKey: string) {
     try {
         const saved = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
 
@@ -57,9 +56,12 @@ export function usePresentation(
     send: Sender,
     createRoomUrl: string | null,
     isPresenter: boolean,
+    scenes: Scene[],
+    deck: Room['deck'],
 ) {
+    const storageKey = 'lecture-clicker-v4' + (deck ? '-' + deck : '');
     const [playback, setPlayback] = useState(() =>
-        restoredRun(isPresenter ? room : null),
+        restoredRun(isPresenter ? room : null, scenes, storageKey),
     );
     const [pending, setPending] = useState<Pending | null>(null);
     const [transitioning, setTransitioning] = useState(false);
@@ -90,7 +92,7 @@ export function usePresentation(
                 /* Private browsing can disable session storage. */
             }
         },
-        [],
+        [storageKey],
     );
     const navigate = useCallback(
         async (requested: Position) => {
@@ -165,7 +167,7 @@ export function usePresentation(
                 setTransitioning(false);
             }
         },
-        [active, commit, pending, room, send],
+        [active, commit, pending, room, scenes, send],
     );
     const start = useCallback(async () => {
         if (locked.current || !createRoomUrl) {
@@ -263,7 +265,7 @@ export function usePresentation(
                 movePosition(scenes, position, direction, Boolean(revealed)),
             );
         },
-        [active, commit, navigate, pending, position, room, send],
+        [active, commit, navigate, pending, position, room, scenes, send],
     );
     const go = useCallback(
         (slide: number) => {
