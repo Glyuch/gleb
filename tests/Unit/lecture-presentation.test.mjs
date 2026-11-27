@@ -54,7 +54,7 @@ test('architecture has two hour-long topics and revisits the map for settlement'
     assert.equal(secondTopic.at(-1).kind, 'finish');
 });
 
-test('the standalone lecture preserves its original pages and links into the first topic', () => {
+test('the standalone lecture keeps its timing, polls, and links into the first topic', () => {
     assert.equal(institutionsScenes.length, 17);
     assert.equal(
         institutionsScenes.reduce((total, scene) => total + scene.minutes, 0),
@@ -67,16 +67,7 @@ test('the standalone lecture preserves its original pages and links into the fir
             .map((scene) => scene.poll),
         ['institutions_influence', 'institutions_ecosystem'],
     );
-    for (const [index, scene] of institutionsScenes.entries()) {
-        const page = String(index + 1).padStart(2, '0');
-        const image = readFileSync(
-            new URL(
-                '../../public/media/institutions/' + page + '.svg',
-                import.meta.url,
-            ),
-            'utf8',
-        );
-        assert.match(image, /<svg /);
+    for (const scene of institutionsScenes) {
         if (scene.recap)
             assert.ok(architectureScenes[scene.recap.slide - 1].block < 2);
         if (scene.poll) assert.equal(flow.stepCount(scene), 4);

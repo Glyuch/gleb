@@ -8,6 +8,7 @@ import React from 'react';
 import * as icons from 'lucide-react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { institutionsScenes } from '../../resources/js/pages/lecture/institutions-scenes.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const modules = new Map();
@@ -29,6 +30,9 @@ function loadComponent(filename) {
     loaded.require = (specifier) => {
         if (specifier.endsWith('.css')) return {};
         if (specifier === 'lucide-react') return icons;
+        if (specifier === '@/actions/App/Http/Controllers/LectureController') {
+            return { show: { url: ({ deck }) => '/lecture/' + deck } };
+        }
         if (specifier.startsWith('.')) {
             const relative = resolve(dirname(filename), specifier);
             const source = [relative, relative + '.ts', relative + '.tsx'].find(
@@ -202,4 +206,48 @@ test('Controlled flow is ignored before the full-map chapter; manual full map st
     assert.ok(html.includes('Управляющая компания'));
     assert.ok(!html.includes('mm-flow-progress'));
     assert.ok(!render(MarketMap, { stage: 7 }).includes('mm-flow-progress'));
+});
+
+const InstitutionsSlide = loadComponent(
+    resolve(root, 'resources/js/pages/lecture/institutions-slide.tsx'),
+).default;
+
+test('Standalone lecture renders all slide titles, text and diagrams as native HTML', () => {
+    for (const scene of institutionsScenes) {
+        const html = render(InstitutionsSlide, { scene, room: null });
+        assert.ok(html.includes('<h1>' + scene.title + '</h1>'));
+        assert.ok(html.includes(scene.subtitle));
+        assert.doesNotMatch(html, /<img|<iframe|<object/);
+        if (scene.body.layout === 'route') {
+            assert.match(html, /<h2>Торги и исполнение<\/h2>/);
+            assert.equal((html.match(/<h3>/g) ?? []).length, 8);
+        } else {
+            assert.equal(
+                (html.match(/<dt>/g) ?? []).length,
+                scene.body.points.length,
+            );
+        }
+        if (scene.recap)
+            assert.ok(
+                html.includes(
+                    '/lecture/architecture#slide-' + scene.recap.slide,
+                ),
+            );
+    }
+});
+
+test('Standalone live poll switches from the HTML slide to voting', () => {
+    const scene = institutionsScenes.find((entry) => entry.poll);
+    const question = {
+        id: scene.poll,
+        text: 'Вопрос голосования',
+        options: ['Первый', 'Второй'],
+    };
+    const props = { scene, question, room: null, clicker: true };
+    assert.ok(
+        render(InstitutionsSlide, { ...props, step: 0 }).includes(scene.title),
+    );
+    const voting = render(InstitutionsSlide, { ...props, step: 1 });
+    assert.match(voting, /<h1>Вопрос голосования<\/h1>/);
+    assert.match(voting, /poll-option/);
 });

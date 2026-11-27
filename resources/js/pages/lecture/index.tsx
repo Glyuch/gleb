@@ -372,7 +372,13 @@ function Lecture({
     return (
         <>
             <Head title={title + ' — интерактивная лекция'} />
-            <div className={'lecture-shell' + (clicker ? ' clicker-mode' : '')}>
+            <div
+                className={
+                    'lecture-shell' +
+                    (institutions ? ' institutions-shell' : '') +
+                    (clicker ? ' clicker-mode' : '')
+                }
+            >
                 <main
                     className="lecture-stage"
                     style={{ '--lecture-scale': scale } as CSSProperties}
@@ -473,7 +479,6 @@ function Lecture({
                         {institutions ? (
                             <InstitutionsSlide
                                 key={slide}
-                                page={slide + 1}
                                 scene={institutionsScenes[slide]}
                                 question={question}
                                 room={room}

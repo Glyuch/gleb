@@ -1,37 +1,78 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
 import { show } from '@/actions/App/Http/Controllers/LectureController';
-import { institutionsPdf } from './institutions-scenes';
 import type { InstitutionsScene } from './institutions-scenes';
 import Poll from './poll';
 import './institutions.css';
 
 type Props = Omit<ComponentProps<typeof Poll>, 'question'> & {
     scene: InstitutionsScene;
-    page: number;
     question?: ComponentProps<typeof Poll>['question'];
 };
 
+function SlideBody({ body }: { body: InstitutionsScene['body'] }) {
+    if (body.layout === 'route') {
+        return (
+            <div className="institutions-route">
+                {body.groups.map(({ title, points }) => (
+                    <section key={title} className="institutions-route-group">
+                        <h2>{title}</h2>
+                        <ol role="list">
+                            {points.map(([name, text]) => (
+                                <li key={name}>
+                                    <h3>{name}</h3>
+                                    <p>{text}</p>
+                                </li>
+                            ))}
+                        </ol>
+                    </section>
+                ))}
+            </div>
+        );
+    }
+
+    return (
+        <dl
+            className="institutions-points"
+            data-columns={
+                body.points.length === 2 || body.points.length === 4 ? 2 : 3
+            }
+        >
+            {body.points.map(([title, text]) => (
+                <div key={title}>
+                    <dt>{title}</dt>
+                    <dd>{text}</dd>
+                </div>
+            ))}
+        </dl>
+    );
+}
+
 export default function InstitutionsSlide({
     scene,
-    page,
     question,
     ...pollProps
 }: Props) {
     const [previewVote, setPreviewVote] = useState(false);
-    const voting =
+    const content = useRef<HTMLDivElement>(null);
+    const voting = Boolean(
         question &&
-        (pollProps.clicker ? (pollProps.step ?? 0) > 0 : previewVote);
+        (pollProps.clicker ? (pollProps.step ?? 0) > 0 : previewVote),
+    );
+    const cover = scene.body.layout === 'cover';
     const join =
-        page === 1 && pollProps.clicker && !pollProps.room?.ended
+        cover && pollProps.clicker && !pollProps.room?.ended
             ? pollProps.room
             : null;
 
+    useEffect(() => {
+        content.current?.closest('.institutions-shell')?.scrollTo({ top: 0 });
+    }, [voting]);
+
     if (voting && question) {
         return (
-            <div className="institutions-vote">
+            <div className="institutions-vote" ref={content}>
                 <div className="slide-heading">
-                    <span className="eyebrow">Обсуждение</span>
                     <h1>{question.text}</h1>
                     {!pollProps.clicker && (
                         <button onClick={() => setPreviewVote(false)}>
@@ -45,57 +86,59 @@ export default function InstitutionsSlide({
     }
 
     return (
-        <div className="institutions-page">
-            <h1 className="sr-only">{scene.title}</h1>
-            <div className="institutions-projection">
-                <img
-                    className="institutions-original"
-                    src={
-                        '/media/institutions/' +
-                        String(page).padStart(2, '0') +
-                        '.svg'
-                    }
-                    alt={scene.subtitle ?? scene.title}
-                />
-                {join && (
-                    <aside className="institutions-join">
-                        <img
-                            src={join.qrUrl}
-                            alt="QR-код для участия в опросах"
-                        />
+        <div
+            className="institutions-page"
+            data-layout={scene.body.layout}
+            ref={content}
+        >
+            <div className="institutions-main">
+                <header className="institutions-heading">
+                    {cover && (
+                        <p className="institutions-credit">
+                            Глеб Юченков · 60 минут
+                        </p>
+                    )}
+                    <h1>{scene.title}</h1>
+                    {scene.subtitle && (
+                        <p className="institutions-intro">{scene.subtitle}</p>
+                    )}
+                </header>
+                <SlideBody body={scene.body} />
+            </div>
+            {scene.prompt && (
+                <p className="institutions-prompt">{scene.prompt}</p>
+            )}
+            {join && (
+                <aside className="institutions-join">
+                    <img src={join.qrUrl} alt="QR-код для участия в опросах" />
+                    <div>
+                        <a href={join.joinUrl}>Голосование с телефона</a>
                         <strong>{join.code}</strong>
-                        <span>Голосование с телефона</span>
-                    </aside>
-                )}
-            </div>
-            <div className="institutions-links">
-                {scene.recap && (
-                    <a
-                        href={
-                            show.url({ deck: 'architecture' }) +
-                            '#slide-' +
-                            scene.recap.slide
-                        }
-                        target="_blank"
-                        rel="noreferrer"
-                    >
-                        Из первой части · {scene.recap.label} ↗
-                    </a>
-                )}
-                {question && !pollProps.clicker && (
-                    <button onClick={() => setPreviewVote(true)}>
-                        Обсудить с залом
-                    </button>
-                )}
-                <a
-                    className="institutions-pdf"
-                    href={institutionsPdf + '#page=' + page}
-                    target="_blank"
-                    rel="noreferrer"
-                >
-                    Открыть в PDF ↗
-                </a>
-            </div>
+                    </div>
+                </aside>
+            )}
+            {(scene.recap || (question && !pollProps.clicker)) && (
+                <div className="institutions-links">
+                    {scene.recap && (
+                        <a
+                            href={
+                                show.url({ deck: 'architecture' }) +
+                                '#slide-' +
+                                scene.recap.slide
+                            }
+                            target="_blank"
+                            rel="noreferrer"
+                        >
+                            Из первой части · {scene.recap.label} ↗
+                        </a>
+                    )}
+                    {question && !pollProps.clicker && (
+                        <button onClick={() => setPreviewVote(true)}>
+                            Обсудить с залом
+                        </button>
+                    )}
+                </div>
+            )}
         </div>
     );
 }
