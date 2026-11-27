@@ -27,6 +27,18 @@ test('architecture has two hour-long topics and revisits the map for settlement'
             .map((scene) => scene.stage),
         [0, 1, 2, 3, 4, 5, 6],
     );
+    const institutions = firstTopic.find(
+        (scene) => scene.kind === 'architecture-sequence',
+    );
+    assert.ok(
+        firstTopic.indexOf(institutions) <
+            firstTopic.findIndex((scene) => scene.kind === 'map'),
+    );
+    assert.deepEqual(
+        institutions.cards.slice(-3).map(([title]) => title),
+        ['Институты', 'Почему правило соблюдают?', 'Трансакционные издержки'],
+    );
+    assert.equal(flow.stepCount(institutions), institutions.cards.length);
     assert.equal(secondTopic.find((scene) => scene.kind === 'map').stage, 7);
     const sequence = secondTopic.find(
         (scene) => scene.kind === 'architecture-sequence',
