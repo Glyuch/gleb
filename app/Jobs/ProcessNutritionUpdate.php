@@ -75,6 +75,19 @@ class ProcessNutritionUpdate implements ShouldQueue
             $tg = app(TelegramClient::class);
             $tg->profileId = $profile->id;
 
+            if ($profile->status === 'onboarding' && $this->isGroup()) {
+                $callbackId = $this->update['callback_query']['id'] ?? null;
+                if (is_string($callbackId)) {
+                    $tg->answerCallback($callbackId);
+                }
+
+                if (trim((string) ($this->update['message']['text'] ?? '')) === '/start') {
+                    $tg->send('Открой личный чат со мной и отправь /start, чтобы пройти анкету.', chatId: $chatId);
+                }
+
+                return;
+            }
+
             $this->logIncoming($profile);
             $this->route($profile);
         } catch (Throwable $e) {

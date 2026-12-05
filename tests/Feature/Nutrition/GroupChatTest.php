@@ -189,3 +189,52 @@ it('replies the checkup into the source group chat on /checkup', function () {
             && str_contains($request['text'], 'Глеб, идеально');
     });
 });
+
+it('keeps onboarding in direct messages even when the main chat is shared', function () {
+    $profile = nutritionProfile([
+        'telegram_user_id' => 777,
+        'main_chat_id' => -100500,
+        'status' => 'onboarding',
+    ]);
+
+    (new ProcessNutritionUpdate(['message' => [
+        'from' => ['id' => 777],
+        'chat' => ['id' => -100500, 'type' => 'group'],
+        'text' => 'Обычная реплика в общем чате.',
+    ]]))->handle();
+
+    expect($profile->fresh()->waiting('onboarding_answers'))->toBeNull()
+        ->and(NutritionMessage::query()->where('direction', 'in')->count())->toBe(0);
+    Http::assertNothingSent();
+
+    (new ProcessNutritionUpdate(['message' => [
+        'from' => ['id' => 777],
+        'chat' => ['id' => 777, 'type' => 'private'],
+        'text' => 'Глеб, хочу больше энергии.',
+    ]]))->handle();
+
+    expect($profile->fresh()->waiting('onboarding_step'))->toBe(2);
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/sendMessage')
+        && $request['chat_id'] === 777);
+});
+
+it('keeps the two group members separate and handles direct messages on the same profile', function () {
+    $owner = nutritionProfile(['telegram_user_id' => 777, 'main_chat_id' => -100500]);
+    $brother = nutritionProfile(['telegram_user_id' => 888, 'main_chat_id' => -100500, 'is_admin' => false]);
+
+    foreach ([[777, -100500, 'group'], [888, -100500, 'group'], [888, 888, 'private']] as [$user, $chat, $type]) {
+        (new ProcessNutritionUpdate(['message' => [
+            'from' => ['id' => $user],
+            'chat' => ['id' => $chat, 'type' => $type],
+            'text' => '/today',
+        ]]))->handle();
+    }
+
+    expect(NutritionMessage::query()->where('direction', 'in')->orderBy('id')->pluck('profile_id')->all())
+        ->toBe([$owner->id, $brother->id, $brother->id]);
+
+    $chats = Http::recorded()
+        ->filter(fn (array $pair) => str_contains($pair[0]->url(), '/sendMessage'))
+        ->map(fn (array $pair) => $pair[0]['chat_id'])->values()->all();
+    expect($chats)->toBe([-100500, -100500, 888]);
+});
