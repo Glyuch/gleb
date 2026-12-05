@@ -25,6 +25,28 @@ it('rejects the webhook without the secret header', function () {
     Queue::assertNothingPushed();
 });
 
+it('rejects webhook requests while the webhook secret is not configured', function (?string $secret) {
+    config(['nutrition.webhook_secret' => $secret]);
+    Queue::fake();
+
+    $this->postJson('/nutrition-bot/webhook')->assertForbidden();
+
+    Queue::assertNothingPushed();
+})->with([null, '']);
+
+it('registers the webhook over HTTPS when the app origin uses HTTP', function () {
+    app('url')->useOrigin('http://nutria.test');
+    Http::preventStrayRequests();
+    Http::fake([
+        'api.telegram.org/bottest-token/setWebhook' => Http::response(['ok' => true, 'result' => true]),
+    ]);
+
+    $this->artisan('nutrition:set-webhook')->assertSuccessful();
+
+    Http::assertSent(fn ($request) => $request['url'] === 'https://nutria.test/nutrition-bot/webhook'
+        && $request['secret_token'] === 's3cret');
+});
+
 it('accepts the webhook with the secret header and dispatches the job', function () {
     Queue::fake();
 

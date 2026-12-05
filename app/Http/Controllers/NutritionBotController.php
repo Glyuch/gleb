@@ -10,8 +10,10 @@ class NutritionBotController extends Controller
 {
     public function webhook(Request $request): JsonResponse
     {
+        $secret = (string) config('nutrition.webhook_secret');
+
         abort_unless(
-            hash_equals((string) config('nutrition.webhook_secret'), (string) $request->header('X-Telegram-Bot-Api-Secret-Token')),
+            filled($secret) && hash_equals($secret, (string) $request->header('X-Telegram-Bot-Api-Secret-Token')),
             403
         );
 

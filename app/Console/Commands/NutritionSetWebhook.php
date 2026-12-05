@@ -22,7 +22,7 @@ class NutritionSetWebhook extends Command
             return self::FAILURE;
         }
 
-        $url = url('/nutrition-bot/webhook');
+        $url = secure_url(route('nutrition.webhook', absolute: false));
 
         // setWebhook возвращает boolean в поле result — поэтому apiRaw, а не api().
         $result = app(TelegramClient::class)->apiRaw('setWebhook', [
