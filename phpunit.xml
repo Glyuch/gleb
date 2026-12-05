@@ -36,6 +36,8 @@
         <env name="NUTRITION_USER_ID" value=""/>
         <env name="NUTRITION_CHAT_ID" value=""/>
         <env name="NUTRITION_WEBHOOK_SECRET" value=""/>
+        <env name="NUTRITION_TELEGRAM_POLLING" value="false" force="true"/>
+        <env name="NUTRITION_PROXY_URL" value="" force="true"/>
         <env name="OPENAI_API_KEY" value=""/>
     </php>
 </phpunit>

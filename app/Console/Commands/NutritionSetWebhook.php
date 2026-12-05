@@ -13,6 +13,12 @@ class NutritionSetWebhook extends Command
 
     public function handle(): int
     {
+        if (config('nutrition.telegram_polling')) {
+            $this->error('Включён опрос Telegram. Регистрация вебхука отключена.');
+
+            return self::FAILURE;
+        }
+
         $token = config('nutrition.bot_token');
         $secret = config('nutrition.webhook_secret');
 

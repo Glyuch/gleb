@@ -93,6 +93,12 @@ Behind `auth` + `admin`. **Blade.** Live and data-driven (rebuilt from the stati
 - **Clicker:** «Начать лекцию» создаёт или восстанавливает эфир и QR. Стрелки, Page Down/Page Up, пробел и Enter переключают стартовый блок: вопрос 1 → вопрос 2 → вопрос 3 → общий портрет. Остальные квизы сохраняют шаги: вопрос → открыть → закрыть → результаты. Карта и примеры раскрываются последовательно; последний шаг завершает эфир. `presentation.ts` и `use-presentation.ts` (ключ сохранения позиции `lecture-clicker-v4`) управляют последовательностью, подтверждением сервером и повтором неуспешной команды. `PATCH action=present` атомарно выбирает вопрос/фазу и принимает идемпотентный UUID `commandId`.
 - **Tests:** `tests/Feature/LectureTest.php`; `node --test tests/Unit/lecture-*.test.mjs` — формула, тайминг, последовательность, задержки/повторы и рендер шагов компонентов.
 
+### 9. Нутрия — Telegram-бот питания
+- **Telegram:** при `NUTRITION_TELEGRAM_POLLING=true` команда `nutrition:poll` вызывает `getUpdates` каждые 10 секунд через Laravel Scheduler. Позиция Telegram и задания фиксируются одной транзакцией в БД. Вебхук в этом режиме отключён.
+- **Сервер:** `php artisan schedule:run` каждую минуту, обработчик `php artisan queue:work nutrition --timeout=210`. Соединение очереди `nutrition` использует общую БД и срок резервирования 240 секунд. `nutrition:tick` отвечает за напоминания.
+- **Доступ к API:** `NUTRITION_PROXY_URL` применяется только к HTTP-запросам Telegram и OpenAI, включая загрузку фото и материалов.
+- **Код:** `app/Console/Commands/NutritionPoll.php`, `app/Jobs/ProcessNutritionUpdate.php`, `app/Actions/Nutrition/`, `app/Support/Nutrition/`, таблицы `nutrition_*`. Админка `/admin/nutrition`, подписанная статистика `/nutrition/s/{profile}`.
+
 ## Adding a new project
 Append a section under **Projects** using this stub:
 

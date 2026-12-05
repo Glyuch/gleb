@@ -10,6 +10,8 @@ class NutritionBotController extends Controller
 {
     public function webhook(Request $request): JsonResponse
     {
+        abort_if(config('nutrition.telegram_polling'), 404);
+
         $secret = (string) config('nutrition.webhook_secret');
 
         abort_unless(

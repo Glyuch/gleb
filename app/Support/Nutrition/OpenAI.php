@@ -46,8 +46,14 @@ class OpenAI
             return null;
         }
 
+        $request = Http::withToken($key);
+        $proxy = config('nutrition.proxy_url');
+        if (filled($proxy)) {
+            $request->withOptions(['proxy' => $proxy]);
+        }
+
         try {
-            $response = Http::withToken($key)
+            $response = $request
                 ->connectTimeout(5)
                 ->timeout(30)
                 ->retry(2, 1000, fn (Throwable $e): bool => $e instanceof ConnectionException

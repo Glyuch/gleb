@@ -3,6 +3,7 @@
 namespace App\Support\Nutrition;
 
 use App\Models\NutritionMessage;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -86,7 +87,7 @@ class TelegramClient
 
         $result = null;
         try {
-            $response = Http::timeout(30)
+            $response = $this->http()
                 ->attach('document', file_get_contents($absolutePath), basename($absolutePath))
                 ->post($this->endpoint('sendDocument'), $params);
 
@@ -95,11 +96,11 @@ class TelegramClient
             } else {
                 Log::warning('Nutrition TelegramClient: sendDocument неуспешен.', [
                     'status' => $response->status(),
-                    'body' => $response->body(),
+                    'error_code' => $response->json('error_code'),
                 ]);
             }
         } catch (Throwable $e) {
-            Log::warning('Nutrition TelegramClient: sendDocument исключение.', ['message' => $e->getMessage()]);
+            Log::warning('Nutrition TelegramClient: sendDocument исключение.', ['exception' => $e::class]);
         }
 
         NutritionMessage::query()->create([
@@ -135,7 +136,7 @@ class TelegramClient
 
         try {
             $url = "https://api.telegram.org/file/bot{$this->token}/{$filePath}";
-            $response = Http::timeout(30)->get($url);
+            $response = $this->http()->get($url);
 
             if (! $response->successful()) {
                 Log::warning('Nutrition TelegramClient: скачивание файла неуспешно.', ['status' => $response->status()]);
@@ -148,7 +149,7 @@ class TelegramClient
                 'data' => base64_encode($response->body()),
             ];
         } catch (Throwable $e) {
-            Log::warning('Nutrition TelegramClient: скачивание файла исключение.', ['message' => $e->getMessage()]);
+            Log::warning('Nutrition TelegramClient: скачивание файла исключение.', ['exception' => $e::class]);
 
             return null;
         }
@@ -178,8 +179,10 @@ class TelegramClient
     public function apiRaw(string $method, array $params = []): mixed
     {
         try {
-            $response = Http::timeout(30)
-                ->retry(2, 500, throw: false)
+            $polling = $method === 'getUpdates';
+            $response = $this->http()
+                ->timeout($polling ? 15 : 30)
+                ->retry($polling ? 1 : 2, 500, throw: false)
                 ->post($this->endpoint($method), $params);
 
             if ($response->successful() && $response->json('ok') === true) {
@@ -189,18 +192,26 @@ class TelegramClient
             Log::warning('Nutrition TelegramClient: вызов Bot API неуспешен.', [
                 'method' => $method,
                 'status' => $response->status(),
-                'body' => $response->body(),
+                'error_code' => $response->json('error_code'),
             ]);
 
             return null;
         } catch (Throwable $e) {
             Log::warning('Nutrition TelegramClient: вызов Bot API исключение.', [
                 'method' => $method,
-                'message' => $e->getMessage(),
+                'exception' => $e::class,
             ]);
 
             return null;
         }
+    }
+
+    private function http(): PendingRequest
+    {
+        $request = Http::connectTimeout(5)->timeout(30);
+        $proxy = config('nutrition.proxy_url');
+
+        return filled($proxy) ? $request->withOptions(['proxy' => $proxy]) : $request;
     }
 
     private function endpoint(string $method): string
