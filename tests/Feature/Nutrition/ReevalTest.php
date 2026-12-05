@@ -12,9 +12,9 @@ beforeEach(function () {
     config([
         'nutrition.chat_id' => 123,
         'nutrition.bot_token' => 'test-token',
-        'nutrition.anthropic_key' => 'test-key',
-        'nutrition.models.vision' => 'claude-haiku-4-5',
-        'nutrition.models.chat' => 'claude-sonnet-5',
+        'nutrition.openai_key' => 'test-key',
+        'nutrition.models.vision' => 'gpt-5.4-mini',
+        'nutrition.models.chat' => 'gpt-5.4',
     ]);
 
     $this->profile = nutritionProfile();
@@ -22,12 +22,12 @@ beforeEach(function () {
     Http::preventStrayRequests();
 });
 
-/** Тело ответа Anthropic из массива (кодируется в JSON) или сырой строки. */
+/** Тело ответа OpenAI из массива (кодируется в JSON) или сырой строки. */
 function reevalMsg(array|string $payload): array
 {
     $text = is_array($payload) ? json_encode($payload, JSON_UNESCAPED_UNICODE) : $payload;
 
-    return ['content' => [['type' => 'text', 'text' => $text]]];
+    return nutritionAiResponse($text);
 }
 
 function reevalLastOut(): ?string
@@ -64,7 +64,7 @@ it('re-evaluates a meal from a text correction without moving eaten_at or window
 
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::sequence()
+        'api.openai.com/*' => Http::sequence()
             ->push(reevalMsg(['intent' => 'correct_meal', 'reports' => [], 'reply' => '', 'target' => null]))
             ->push(reevalMsg([
                 'feedback' => 'Куриная грудка су-вид — отличный чистый белок! 🙌🏼',
@@ -99,7 +99,7 @@ it('re-evaluates the named meal on an explicit request and softly refuses a miss
     // Одна фикстура на обе фазы: classify(dinner) + reevaluate + classify(breakfast-refuse).
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::sequence()
+        'api.openai.com/*' => Http::sequence()
             ->push(reevalMsg(['intent' => 'correct_meal', 'reports' => [], 'reply' => '', 'target' => 'dinner']))
             ->push(reevalMsg(['feedback' => 'Чистый белок на ужин — то что нужно 👌🏻', 'score' => 8, 'composition_ok' => true, 'forbidden' => [], 'comment' => '']))
             ->push(reevalMsg(['intent' => 'correct_meal', 'reports' => [], 'reply' => '', 'target' => 'breakfast'])),
@@ -122,10 +122,10 @@ it('routes the reeval button to a waiting state and re-evaluates the next text f
     $this->travelTo(CarbonImmutable::create(2026, 7, 13, 12, 10, 0, 'Europe/Moscow'));
     $lunch = seedEatenMeal($this->profile, 'lunch', 12, 2, 'Спорный состав 🤔');
 
-    // Одна фикстура: кнопка (telegram-only) + переоценка текстом (anthropic).
+    // Одна фикстура: кнопка (telegram-only) + переоценка текстом (OpenAI).
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::response(reevalMsg([
+        'api.openai.com/*' => Http::response(reevalMsg([
             'feedback' => 'Индейка на гриле — отличный белок! 🙌🏼',
             'score' => 9,
             'composition_ok' => true,
@@ -151,9 +151,9 @@ it('routes the reeval button to a waiting state and re-evaluates the next text f
     expect($this->profile->fresh()->waiting('reeval'))->toBeNull();
 
     // Модель звалась промптом ПЕРЕОЦЕНКИ, а не классификатором (classify минуется).
-    Http::assertSent(fn ($r) => str_contains($r->url(), 'api.anthropic.com')
+    Http::assertSent(fn ($r) => str_contains($r->url(), 'api.openai.com')
         && str_contains(json_encode($r->data(), JSON_UNESCAPED_UNICODE), 'Переоцени УЖЕ записанный'));
-    Http::assertNotSent(fn ($r) => str_contains($r->url(), 'api.anthropic.com')
+    Http::assertNotSent(fn ($r) => str_contains($r->url(), 'api.openai.com')
         && str_contains(json_encode($r->data(), JSON_UNESCAPED_UNICODE), 'Классифицируй сообщение'));
 });
 
@@ -163,7 +163,7 @@ it('does not re-evaluate an ordinary question even when a recent meal exists', f
 
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::response(reevalMsg([
+        'api.openai.com/*' => Http::response(reevalMsg([
             'intent' => 'question',
             'reports' => [],
             'reply' => 'Вода без газа — лучший выбор между приёмами 👌🏻',
@@ -185,10 +185,10 @@ it('keeps the prior score and does not leak raw JSON when the re-eval score is o
     // Обед разобран по фото с осмысленным баллом 2.
     $lunch = seedEatenMeal($this->profile, 'lunch', 12, 2, 'Спорный состав 🤔');
 
-    // Одна фикстура: кнопка (telegram) + переоценка с битым score (anthropic).
+    // Одна фикстура: кнопка (telegram) + переоценка с битым score (OpenAI).
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::response(reevalMsg([
+        'api.openai.com/*' => Http::response(reevalMsg([
             'feedback' => 'Хороший белковый приём 👌🏻',
             'score' => 99,
             'composition_ok' => true,
@@ -216,17 +216,17 @@ it('keeps the prior score and does not leak raw JSON when the re-eval score is o
         ->not->toContain('composition_ok');
 });
 
-it('does not wipe the meal and softly refuses when the re-eval model call fails (Claude::text null)', function () {
+it('does not wipe the meal and softly refuses when the re-eval model call fails (OpenAI::text null)', function () {
     $this->travelTo(CarbonImmutable::create(2026, 7, 13, 12, 10, 0, 'Europe/Moscow'));
     // Обед разобран по фото: осмысленный балл 7 и фидбек.
     $lunch = seedEatenMeal($this->profile, 'lunch', 12, 7, 'Хороший обед, чистый белок 👌🏻');
     $priorRating = $lunch->rating;
 
-    // Anthropic отдаёт пустой content → Claude::text вернёт null (пустой ответ после
+    // OpenAI отдаёт пустой output → OpenAI::text вернёт null (пустой ответ после
     // проверок), моделируя сбой API/пустой ответ после retry. parseFood(null) → всё null.
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::response(['content' => []]),
+        'api.openai.com/*' => Http::response(['status' => 'completed', 'output' => []]),
     ]);
 
     // Кнопка «переоценить» → ожидание reeval, затем текст-уточнение.
@@ -258,7 +258,7 @@ it('keeps the name prefix once and leaves future-intent as a question', function
     // Одна фикстура: correct_meal + eval + вопрос про будущее.
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::sequence()
+        'api.openai.com/*' => Http::sequence()
             ->push(reevalMsg(['intent' => 'correct_meal', 'reports' => [], 'reply' => '', 'target' => null]))
             ->push(reevalMsg(['feedback' => 'отличный чистый белок, так держать! 🙌🏼', 'score' => 9, 'composition_ok' => true, 'forbidden' => [], 'comment' => '']))
             ->push(reevalMsg(['intent' => 'question', 'reports' => [], 'reply' => 'На ужин лучше белок — рыба или индейка 👌🏻', 'target' => null])),
@@ -281,6 +281,6 @@ it('keeps the name prefix once and leaves future-intent as a question', function
     expect(reevalLastOut())->toContain('лучше белок');
 
     // В промпте классификатора есть correct_meal-подсказка (разобранный приём есть).
-    Http::assertSent(fn ($r) => str_contains($r->url(), 'api.anthropic.com')
+    Http::assertSent(fn ($r) => str_contains($r->url(), 'api.openai.com')
         && str_contains(json_encode($r->data(), JSON_UNESCAPED_UNICODE), 'correct_meal'));
 });

@@ -12,9 +12,9 @@ beforeEach(function () {
     config([
         'nutrition.chat_id' => 123,
         'nutrition.bot_token' => 'test-token',
-        'nutrition.anthropic_key' => 'test-key',
-        'nutrition.models.vision' => 'claude-haiku-4-5',
-        'nutrition.models.chat' => 'claude-sonnet-5',
+        'nutrition.openai_key' => 'test-key',
+        'nutrition.models.vision' => 'gpt-5.4-mini',
+        'nutrition.models.chat' => 'gpt-5.4',
     ]);
 
     $this->profile = nutritionProfile();
@@ -24,7 +24,7 @@ beforeEach(function () {
         'api.telegram.org/bot*/getFile*' => Http::response(['ok' => true, 'result' => ['file_path' => 'photos/x.jpg']]),
         'api.telegram.org/file/*' => Http::response('BINARYIMAGE'),
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::response(['content' => [['type' => 'text', 'text' => 'Идеально! 🙌🏼']]]),
+        'api.openai.com/*' => Http::response(nutritionAiResponse('Идеально! 🙌🏼')),
     ]);
 });
 

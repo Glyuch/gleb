@@ -18,9 +18,9 @@ beforeEach(function () {
     config([
         'nutrition.chat_id' => 123,
         'nutrition.bot_token' => 'test-token',
-        'nutrition.anthropic_key' => 'test-key',
-        'nutrition.models.vision' => 'claude-haiku-4-5',
-        'nutrition.models.chat' => 'claude-sonnet-5',
+        'nutrition.openai_key' => 'test-key',
+        'nutrition.models.vision' => 'gpt-5.4-mini',
+        'nutrition.models.chat' => 'gpt-5.4',
     ]);
 
     $this->profile = nutritionProfile();
@@ -31,12 +31,12 @@ beforeEach(function () {
         'api.telegram.org/file/*' => Http::response('BINARYIMAGE'),
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
         // Скрин шагомера содержит промпт «трекер активности» → отдаём число; иначе — реакцию на еду.
-        'api.anthropic.com/*' => function ($request) {
+        'api.openai.com/*' => function ($request) {
             $body = json_encode($request->data(), JSON_UNESCAPED_UNICODE);
 
             return str_contains($body, 'трекер активности')
-                ? Http::response(['content' => [['type' => 'text', 'text' => '11200']]])
-                : Http::response(['content' => [['type' => 'text', 'text' => 'Идеально! 🙌🏼']]]);
+                ? Http::response(nutritionAiResponse('11200'))
+                : Http::response(nutritionAiResponse('Идеально! 🙌🏼'));
         },
     ]);
 });
@@ -189,7 +189,7 @@ it('routes a non-metric number reply to the question handler', function () {
     app(HandleNumbers::class)->handle(['message' => ['text' => '3']], $this->profile);
 
     // No pending weight/metrics request -> falls through to a Claude chat answer.
-    Http::assertSent(fn ($request) => str_contains($request->url(), 'api.anthropic.com'));
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'api.openai.com'));
 });
 
 it('marks a meal eaten from an ate callback', function () {
@@ -286,16 +286,16 @@ it('discards pending adjustments on adj:no', function () {
 it('answers a free-form question via the chat model', function () {
     app(HandleQuestion::class)->handle(['message' => ['text' => 'Можно ли банан на ужин?']], $this->profile);
 
-    Http::assertSent(fn ($request) => str_contains($request->url(), 'api.anthropic.com')
-        && $request['model'] === 'claude-sonnet-5'
-        && $request['max_tokens'] === 800);
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'api.openai.com')
+        && $request['model'] === 'gpt-5.4'
+        && $request['max_output_tokens'] === 800);
     expect(lastOutText())->toContain('Глеб, идеально');
 });
 
 it('runs a checkup on /checkup', function () {
     app(HandleCommand::class)->handle(['message' => ['text' => '/checkup']], $this->profile);
 
-    Http::assertSent(fn ($request) => str_contains($request->url(), 'api.anthropic.com'));
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'api.openai.com'));
     expect(NutritionMessage::query()->where('kind', 'checkup')->exists())->toBeTrue();
 });
 
@@ -314,7 +314,7 @@ it('records weight from a bare number when later bot messages clobber the last o
     $metric = NutritionMetric::query()->where('type', 'weight')->first();
     expect($metric)->not->toBeNull()
         ->and((float) $metric->value)->toBe(82.3);
-    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'api.anthropic.com'));
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'api.openai.com'));
 });
 
 it('routes a number to the question handler when today weight is already recorded', function () {
@@ -328,7 +328,7 @@ it('routes a number to the question handler when today weight is already recorde
 
     // Записанный утром вес не перезаписан, число ушло как вопрос к ИИ.
     expect((float) NutritionMetric::query()->where('type', 'weight')->value('value'))->toBe(82.3);
-    Http::assertSent(fn ($request) => str_contains($request->url(), 'api.anthropic.com'));
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'api.openai.com'));
 });
 
 it('records steps and water after the evening summary clobbers the metrics request', function () {
@@ -342,7 +342,7 @@ it('records steps and water after the evening summary clobbers the metrics reque
 
     expect((int) NutritionMetric::query()->where('type', 'steps')->value('value'))->toBe(11500)
         ->and((float) NutritionMetric::query()->where('type', 'water')->value('value'))->toBe(2.0);
-    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'api.anthropic.com'));
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'api.openai.com'));
 });
 
 it('reads a pedometer screenshot after the summary clobbers the metrics request', function () {
@@ -364,7 +364,7 @@ it('reads a pedometer screenshot after the summary clobbers the metrics request'
 it('addresses the client by name in the question fallback when Claude is unavailable', function () {
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::response([], 500),
+        'api.openai.com/*' => Http::response([], 500),
     ]);
 
     app(HandleQuestion::class)->handle(['message' => ['text' => 'Можно ли банан на ужин?']], $this->profile);
@@ -375,7 +375,7 @@ it('addresses the client by name in the question fallback when Claude is unavail
 it('addresses the client by name in the checkup fallback when Claude is unavailable', function () {
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::response([], 500),
+        'api.openai.com/*' => Http::response([], 500),
     ]);
 
     app(RunCheckup::class)->handle($this->profile);

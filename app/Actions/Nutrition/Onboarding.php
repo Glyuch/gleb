@@ -4,7 +4,7 @@ namespace App\Actions\Nutrition;
 
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\Bedtime;
-use App\Support\Nutrition\Claude;
+use App\Support\Nutrition\OpenAI;
 use App\Support\Nutrition\TelegramClient;
 use App\Support\Nutrition\Timezone;
 use Carbon\CarbonImmutable;
@@ -227,8 +227,8 @@ class Onboarding
         $answers = is_array($answers) ? $answers : [];
         $raw = $this->rawProfile($answers);
 
-        $ai = Claude::text(
-            [['type' => 'text', 'text' => $this->compressionPrompt($raw)]],
+        $ai = OpenAI::text(
+            $this->compressionPrompt($raw),
             (string) config('nutrition.models.fast'),
             800,
             $profile,

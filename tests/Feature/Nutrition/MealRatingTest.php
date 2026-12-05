@@ -14,9 +14,9 @@ beforeEach(function () {
     config([
         'nutrition.chat_id' => 123,
         'nutrition.bot_token' => 'test-token',
-        'nutrition.anthropic_key' => 'test-key',
-        'nutrition.models.vision' => 'claude-haiku-4-5',
-        'nutrition.models.chat' => 'claude-sonnet-5',
+        'nutrition.openai_key' => 'test-key',
+        'nutrition.models.vision' => 'gpt-5.4-mini',
+        'nutrition.models.chat' => 'gpt-5.4',
     ]);
 
     $this->profile = nutritionProfile();
@@ -31,7 +31,7 @@ function fakeVision(string $visionText): void
         'api.telegram.org/bot*/getFile*' => Http::response(['ok' => true, 'result' => ['file_path' => 'photos/x.jpg']]),
         'api.telegram.org/file/*' => Http::response('BINARYIMAGE'),
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::response(['content' => [['type' => 'text', 'text' => $visionText]]]),
+        'api.openai.com/*' => Http::response(nutritionAiResponse($visionText)),
     ]);
 }
 
@@ -39,7 +39,7 @@ function fakeClassifier(array $json): void
 {
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::response(['content' => [['type' => 'text', 'text' => json_encode($json, JSON_UNESCAPED_UNICODE)]]]),
+        'api.openai.com/*' => Http::response(nutritionAiResponse(json_encode($json, JSON_UNESCAPED_UNICODE))),
     ]);
 }
 
@@ -204,7 +204,7 @@ it('treats a future-intent message as a question and records no meal', function 
     expect(NutritionMeal::query()->where('status', 'eaten')->count())->toBe(0);
 
     // Guard про будущее время присутствует в промпте классификатора.
-    Http::assertSent(fn ($r) => str_contains($r->url(), 'api.anthropic.com')
+    Http::assertSent(fn ($r) => str_contains($r->url(), 'api.openai.com')
         && str_contains(json_encode($r->data(), JSON_UNESCAPED_UNICODE), 'о будущем приёме'));
 });
 
@@ -219,12 +219,12 @@ it('includes the average day score in the summary prompt', function () {
 
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::response(['content' => [['type' => 'text', 'text' => 'Итог дня: молодец!']]]),
+        'api.openai.com/*' => Http::response(nutritionAiResponse('Итог дня: молодец!')),
     ]);
 
     app(RunDaySummary::class)->handle($this->profile, CarbonImmutable::now('Europe/Moscow'), 123);
 
-    Http::assertSent(fn ($r) => str_contains($r->url(), 'api.anthropic.com')
+    Http::assertSent(fn ($r) => str_contains($r->url(), 'api.openai.com')
         && str_contains(json_encode($r->data(), JSON_UNESCAPED_UNICODE), 'Средний балл'));
 });
 

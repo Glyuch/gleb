@@ -117,8 +117,8 @@ class MealLogger
      */
     public static function reevaluate(NutritionProfile $profile, NutritionMeal $meal, string $userText): array
     {
-        $raw = Claude::text(
-            [['type' => 'text', 'text' => self::reevalPrompt($profile, $meal, $userText)]],
+        $raw = OpenAI::text(
+            self::reevalPrompt($profile, $meal, $userText),
             (string) config('nutrition.models.fast'),
             400,
             $profile,

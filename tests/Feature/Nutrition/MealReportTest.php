@@ -15,9 +15,9 @@ beforeEach(function () {
     config([
         'nutrition.chat_id' => 123,
         'nutrition.bot_token' => 'test-token',
-        'nutrition.anthropic_key' => 'test-key',
-        'nutrition.models.vision' => 'claude-haiku-4-5',
-        'nutrition.models.chat' => 'claude-sonnet-5',
+        'nutrition.openai_key' => 'test-key',
+        'nutrition.models.vision' => 'gpt-5.4-mini',
+        'nutrition.models.chat' => 'gpt-5.4',
     ]);
 
     $this->profile = nutritionProfile();
@@ -26,7 +26,7 @@ beforeEach(function () {
 });
 
 /**
- * Ставит фейки Telegram + Anthropic. Для vision-запросов (есть image-блок)
+ * Ставит фейки Telegram + OpenAI. Для vision-запросов (есть image-блок)
  * всегда возвращаем реакцию на еду; для текстовых — переданный JSON классификатора
  * (или дефолтную «Идеально!», если $classifyJson === null — имитируем невалидный JSON).
  */
@@ -36,18 +36,18 @@ function fakeApis(?array $classifyJson): void
         'api.telegram.org/bot*/getFile*' => Http::response(['ok' => true, 'result' => ['file_path' => 'photos/x.jpg']]),
         'api.telegram.org/file/*' => Http::response('BINARYIMAGE'),
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => function ($request) use ($classifyJson) {
+        'api.openai.com/*' => function ($request) use ($classifyJson) {
             $body = json_encode($request->data(), JSON_UNESCAPED_UNICODE);
 
-            if (str_contains($body, '"type":"image"')) {
-                return Http::response(['content' => [['type' => 'text', 'text' => 'Идеально! 🙌🏼']]]);
+            if (str_contains($body, '"type":"input_image"')) {
+                return Http::response(nutritionAiResponse('Идеально! 🙌🏼'));
             }
 
             $text = $classifyJson === null
                 ? 'Идеально! 🙌🏼'
                 : json_encode($classifyJson, JSON_UNESCAPED_UNICODE);
 
-            return Http::response(['content' => [['type' => 'text', 'text' => $text]]]);
+            return Http::response(nutritionAiResponse($text));
         },
     ]);
 }
@@ -135,7 +135,7 @@ it('asks which meal a late food photo belongs to when a meal was missed', functi
         && str_contains((string) ($r['reply_markup'] ?? ''), 'mealphoto:breakfast')
         && str_contains((string) ($r['reply_markup'] ?? ''), 'mealphoto:lunch'));
     // Vision не вызывали до выбора приёма.
-    Http::assertNotSent(fn ($r) => str_contains($r->url(), 'api.anthropic.com'));
+    Http::assertNotSent(fn ($r) => str_contains($r->url(), 'api.openai.com'));
 });
 
 it('logs the chosen meal from a mealphoto callback and clears the pending photo', function () {

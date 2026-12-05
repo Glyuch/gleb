@@ -13,9 +13,9 @@ beforeEach(function () {
     config([
         'nutrition.chat_id' => 123,
         'nutrition.bot_token' => 'test-token',
-        'nutrition.anthropic_key' => 'test-key',
-        'nutrition.models.vision' => 'claude-haiku-4-5',
-        'nutrition.models.chat' => 'claude-sonnet-5',
+        'nutrition.openai_key' => 'test-key',
+        'nutrition.models.vision' => 'gpt-5.4-mini',
+        'nutrition.models.chat' => 'gpt-5.4',
     ]);
 
     $this->profile = nutritionProfile();
@@ -23,12 +23,12 @@ beforeEach(function () {
     Http::preventStrayRequests();
 });
 
-/** Тело ответа Anthropic из массива (кодируется в JSON) или сырой строки. */
+/** Тело ответа OpenAI из массива (кодируется в JSON) или сырой строки. */
 function cancelMsg(array|string $payload): array
 {
     $text = is_array($payload) ? json_encode($payload, JSON_UNESCAPED_UNICODE) : $payload;
 
-    return ['content' => [['type' => 'text', 'text' => $text]]];
+    return nutritionAiResponse($text);
 }
 
 function cancelLastOut(): ?string
@@ -64,7 +64,7 @@ it('cancels a logged breakfast from text: back to pending, fields cleared, windo
 
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::response(cancelMsg([
+        'api.openai.com/*' => Http::response(cancelMsg([
             'intent' => 'cancel_meal', 'reports' => [], 'reply' => '', 'target' => 'breakfast', 'resend_photo' => false,
         ])),
     ]);
@@ -136,7 +136,7 @@ it('cancels with a photo-resend promise and the next photo overwrites that exact
         'api.telegram.org/bot*/getFile*' => Http::response(['ok' => true, 'result' => ['file_path' => 'photos/x.jpg']]),
         'api.telegram.org/file/*' => Http::response('BINARYIMAGE'),
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::sequence()
+        'api.openai.com/*' => Http::sequence()
             // Фаза 1 (текст): классификатор → cancel_meal + resend_photo.
             ->push(cancelMsg(['intent' => 'cancel_meal', 'reports' => [], 'reply' => '', 'target' => 'snack', 'resend_photo' => true]))
             // Фаза 2 (фото): vision-разбор нового фото полдника.
@@ -174,7 +174,7 @@ it('routes a composition correction to reeval and a cancel request to a reset', 
 
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::sequence()
+        'api.openai.com/*' => Http::sequence()
             // Фаза 1: поправка состава → correct_meal (target lunch) + переоценка.
             ->push(cancelMsg(['intent' => 'correct_meal', 'reports' => [], 'reply' => '', 'target' => 'lunch']))
             ->push(cancelMsg(['feedback' => 'Куриная грудка су-вид — чистый белок! 🙌🏼', 'score' => 9, 'composition_ok' => true, 'forbidden' => [], 'comment' => '']))
@@ -201,7 +201,7 @@ it('routes a composition correction to reeval and a cancel request to a reset', 
     expect(cancelLastOut())->toContain('отменил Ужин');
 
     // В промпте классификатора есть подсказка cancel_meal (разобранный приём есть).
-    Http::assertSent(fn ($r) => str_contains($r->url(), 'api.anthropic.com')
+    Http::assertSent(fn ($r) => str_contains($r->url(), 'api.openai.com')
         && str_contains(json_encode($r->data(), JSON_UNESCAPED_UNICODE), 'cancel_meal'));
 });
 
@@ -211,7 +211,7 @@ it('softly refuses a not-logged named meal and does not cancel on a future-inten
 
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
-        'api.anthropic.com/*' => Http::sequence()
+        'api.openai.com/*' => Http::sequence()
             // Завтрак сегодня не фиксировали → cancel_meal(target breakfast) — отменять нечего.
             ->push(cancelMsg(['intent' => 'cancel_meal', 'reports' => [], 'reply' => '', 'target' => 'breakfast', 'resend_photo' => false]))
             // Будущее/намерение → остаётся question, отмену НЕ триггерит.

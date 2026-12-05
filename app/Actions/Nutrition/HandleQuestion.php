@@ -6,10 +6,10 @@ use App\Models\NutritionMeal;
 use App\Models\NutritionMessage;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\Address;
-use App\Support\Nutrition\Claude;
 use App\Support\Nutrition\MealIntent;
 use App\Support\Nutrition\MealLogger;
 use App\Support\Nutrition\MealPlan;
+use App\Support\Nutrition\OpenAI;
 use App\Support\Nutrition\Planner;
 use App\Support\Nutrition\PromptBuilder;
 use App\Support\Nutrition\SettingInput;
@@ -43,8 +43,8 @@ class HandleQuestion
 
         // ИИ недоступен/невалидный JSON → фолбэк: обычный ответ на вопрос.
         if ($intent === null) {
-            $answer = Claude::text(
-                [['type' => 'text', 'text' => PromptBuilder::dayContext($profile, $now)."\n\nВопрос клиента: ".$text]],
+            $answer = OpenAI::text(
+                PromptBuilder::dayContext($profile, $now)."\n\nВопрос клиента: ".$text,
                 (string) config('nutrition.models.chat'),
                 800,
                 $profile,
@@ -177,7 +177,7 @@ class HandleQuestion
      * (в reevalPrompt фидбек просится без имени, чтобы не дублировать).
      *
      * Защита от потери данных при сбое модели:
-     *  1) Полностью пустой eval (Claude::text вернул null: таймаут/не-2xx/пусто после
+     *  1) Полностью пустой eval (OpenAI::text вернул null: таймаут/не-2xx/пусто после
      *     retry) → приём НЕ трогаем, отвечаем мягко и ПЕРЕАРМИРУЕМ ожидание reeval
      *     (setWaiting + kind=reeval_request), чтобы следующий текст снова попал в
      *     переоценку этого же приёма — кнопку жать заново не нужно (консистентно с

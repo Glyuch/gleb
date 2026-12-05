@@ -72,3 +72,16 @@ function nutritionProfile(array $attrs = []): NutritionProfile
         'is_admin' => true,
     ], $attrs));
 }
+
+function nutritionAiResponse(string ...$texts): array
+{
+    return [
+        'status' => 'completed',
+        'output' => [
+            [
+                'type' => 'message',
+                'content' => array_map(fn (string $text) => ['type' => 'output_text', 'text' => $text], $texts),
+            ],
+        ],
+    ];
+}

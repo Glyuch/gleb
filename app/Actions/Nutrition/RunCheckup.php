@@ -6,8 +6,8 @@ use App\Models\NutritionMeal;
 use App\Models\NutritionMetric;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\Address;
-use App\Support\Nutrition\Claude;
 use App\Support\Nutrition\Fmt;
+use App\Support\Nutrition\OpenAI;
 use App\Support\Nutrition\PromptBuilder;
 use App\Support\Nutrition\TelegramClient;
 use Carbon\CarbonImmutable;
@@ -39,8 +39,8 @@ class RunCheckup
 
         $prompt = $occasion."\n".$this->context($profile, $now)."\n\n".self::INSTRUCTION;
 
-        $raw = Claude::text(
-            [['type' => 'text', 'text' => $prompt]],
+        $raw = OpenAI::text(
+            $prompt,
             (string) config('nutrition.models.chat'),
             1000,
             $profile,

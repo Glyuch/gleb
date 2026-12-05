@@ -5,9 +5,9 @@ namespace App\Actions\Nutrition;
 use App\Models\NutritionMeal;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\Address;
-use App\Support\Nutrition\Claude;
 use App\Support\Nutrition\MealLogger;
 use App\Support\Nutrition\MealPlan;
+use App\Support\Nutrition\OpenAI;
 use App\Support\Nutrition\Planner;
 use App\Support\Nutrition\ProgramStatus;
 use App\Support\Nutrition\TelegramClient;
@@ -202,7 +202,7 @@ class HandleCallback
 
         $image = $tg->downloadPhotoBase64($fileId);
         $raw = $image !== null
-            ? Claude::vision($image, MealLogger::foodPrompt($profile, $type), 400, $profile)
+            ? OpenAI::vision($image, MealLogger::foodPrompt($profile, $type), 400, $profile)
             : null;
 
         $parsed = MealLogger::parseFood($raw);

@@ -11,9 +11,9 @@ beforeEach(function () {
     config([
         'nutrition.chat_id' => 123,
         'nutrition.bot_token' => 'test-token',
-        'nutrition.anthropic_key' => 'test-key',
-        'nutrition.models.vision' => 'claude-haiku-4-5',
-        'nutrition.models.chat' => 'claude-sonnet-5',
+        'nutrition.openai_key' => 'test-key',
+        'nutrition.models.vision' => 'gpt-5.4-mini',
+        'nutrition.models.chat' => 'gpt-5.4',
     ]);
 
     Http::preventStrayRequests();
@@ -23,10 +23,10 @@ beforeEach(function () {
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
         // Сжатие анкеты: эхо-фейк возвращает переданные ответы клиента, чтобы
         // ai_profile отражал ввод именно этого пользователя (проверка изоляции).
-        'api.anthropic.com/*' => function ($request) {
-            $text = $request->data()['messages'][0]['content'][0]['text'] ?? '';
+        'api.openai.com/*' => function ($request) {
+            $text = $request->data()['input'][0]['content'][0]['text'] ?? '';
 
-            return Http::response(['content' => [['type' => 'text', 'text' => "СВОДКА\n".$text]]]);
+            return Http::response(nutritionAiResponse("СВОДКА\n".$text));
         },
     ]);
 });
@@ -202,7 +202,7 @@ it('does not route an onboarding text message to MealIntent', function () {
     (new ProcessNutritionUpdate(onbUpdate(555, 'позавтракал омлетом и кашей')))->handle();
 
     // Никаких обращений к модели во время анкеты (сжатие только на финале).
-    Http::assertNotSent(fn ($r) => str_contains($r->url(), 'api.anthropic.com'));
+    Http::assertNotSent(fn ($r) => str_contains($r->url(), 'api.openai.com'));
     // И задан следующий вопрос (параметры), а не разбор еды.
     Http::assertSent(fn ($r) => str_contains($r->url(), '/sendMessage') && str_contains($r['text'], 'вес, рост, возраст'));
     expect($profile->fresh()->waiting('onboarding_step'))->toBe(3);
@@ -216,7 +216,7 @@ it('softly declines a photo during onboarding', function () {
         'photo' => [['file_id' => 'AAA']],
     ])))->handle();
 
-    Http::assertNotSent(fn ($r) => str_contains($r->url(), 'api.anthropic.com'));
+    Http::assertNotSent(fn ($r) => str_contains($r->url(), 'api.openai.com'));
     Http::assertSent(fn ($r) => str_contains($r->url(), '/sendMessage') && str_contains($r['text'], 'закончим знакомство'));
     // Шаг анкеты не сдвинулся.
     expect($profile->fresh()->waiting('onboarding_step'))->toBe(1);

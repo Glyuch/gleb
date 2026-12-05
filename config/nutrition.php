@@ -4,13 +4,13 @@ return [
     'bot_token' => env('NUTRITION_BOT_TOKEN'),
     'user_id' => env('NUTRITION_USER_ID'),
     'chat_id' => env('NUTRITION_CHAT_ID'),
-    'anthropic_key' => env('ANTHROPIC_API_KEY'),
+    'openai_key' => env('OPENAI_API_KEY'),
     'webhook_secret' => env('NUTRITION_WEBHOOK_SECRET'),
     'timezone' => 'Europe/Moscow',
     'models' => [
-        'vision' => 'claude-haiku-4-5',
-        'fast' => 'claude-haiku-4-5',
-        'chat' => 'claude-sonnet-5',
+        'vision' => 'gpt-5.4-mini',
+        'fast' => 'gpt-5.4-mini',
+        'chat' => 'gpt-5.4',
     ],
     'reminders' => [
         // Пре-напоминание: за сколько минут до окна.

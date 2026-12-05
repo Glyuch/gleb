@@ -6,8 +6,8 @@ use App\Models\NutritionMeal;
 use App\Models\NutritionMetric;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\Address;
-use App\Support\Nutrition\Claude;
 use App\Support\Nutrition\Fmt;
+use App\Support\Nutrition\OpenAI;
 use App\Support\Nutrition\PromptBuilder;
 use App\Support\Nutrition\TelegramClient;
 use Carbon\CarbonImmutable;
@@ -36,8 +36,8 @@ class RunDaySummary
             .PromptBuilder::ratingsDigest($profile, $d, $d)."\n\n"
             .'Подведи итог дня для клиента '.$profile->displayName().': '.self::INSTRUCTION;
 
-        $text = Claude::text(
-            [['type' => 'text', 'text' => $prompt]],
+        $text = OpenAI::text(
+            $prompt,
             (string) config('nutrition.models.chat'),
             600,
             $profile,
