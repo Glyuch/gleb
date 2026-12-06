@@ -41,7 +41,7 @@ class RunCheckup
 
         $raw = OpenAI::text(
             $prompt,
-            (string) config('nutrition.models.chat'),
+            (string) config('nutrition.models.checkup'),
             1000,
             $profile,
         );

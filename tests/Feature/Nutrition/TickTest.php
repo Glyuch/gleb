@@ -19,7 +19,6 @@ beforeEach(function () {
         'nutrition.bot_token' => 'test-token',
         'nutrition.openai_key' => 'test-key',
         'nutrition.models.vision' => 'gpt-5.4-mini',
-        'nutrition.models.chat' => 'gpt-5.4',
     ]);
 
     // Активный admin-профиль владельца с main_chat_id=123.
@@ -316,6 +315,8 @@ it('creates a day summary at 22:35 from the chat model', function () {
     $summary = NutritionMessage::query()->where('kind', 'summary')->first();
     expect($summary)->not->toBeNull()
         ->and($summary->content)->toContain('молодец');
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'api.openai.com')
+        && $request['model'] === 'gpt-5.4-mini');
 });
 
 it('runs the Sunday checkup at 20:05 and stores pending adjustments', function () {
@@ -328,6 +329,8 @@ it('runs the Sunday checkup at 20:05 and stores pending adjustments', function (
     $checkup = NutritionMessage::query()->where('kind', 'checkup')->first();
     expect($checkup)->not->toBeNull()
         ->and($checkup->content)->toContain('Глеб, разбор недели');
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'api.openai.com')
+        && $request['model'] === 'gpt-5.4');
 });
 
 it('routes each active profile reminders and topics to its own chat', function () {

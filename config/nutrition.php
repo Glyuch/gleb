@@ -12,7 +12,8 @@ return [
     'models' => [
         'vision' => 'gpt-5.4-mini',
         'fast' => 'gpt-5.4-mini',
-        'chat' => 'gpt-5.4',
+        'chat' => 'gpt-5.4-mini',
+        'checkup' => 'gpt-5.4',
     ],
     'reminders' => [
         // Пре-напоминание: за сколько минут до окна.

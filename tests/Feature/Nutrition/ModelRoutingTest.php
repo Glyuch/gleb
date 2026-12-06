@@ -13,9 +13,6 @@ beforeEach(function () {
         'nutrition.chat_id' => 123,
         'nutrition.bot_token' => 'test-token',
         'nutrition.openai_key' => 'test-key',
-        'nutrition.models.vision' => 'gpt-5.4-mini',
-        'nutrition.models.fast' => 'gpt-5.4-mini',
-        'nutrition.models.chat' => 'gpt-5.4',
     ]);
 
     $this->profile = nutritionProfile();
@@ -36,7 +33,7 @@ it('routes the meal-intent classifier to the fast (GPT-5.4 mini) model', functio
         && $r['max_output_tokens'] === 500);
 });
 
-it('routes the free-form question answer to the chat (GPT-5.4) model', function () {
+it('routes the free-form question answer to the chat (GPT-5.4 mini) model', function () {
     // OpenAI отдаёт не-JSON → classify вернёт null → фолбэк-ответ на вопрос.
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
@@ -45,12 +42,12 @@ it('routes the free-form question answer to the chat (GPT-5.4) model', function 
 
     app(HandleQuestion::class)->handle(['message' => ['text' => 'Можно банан на ужин?']], $this->profile);
 
-    // Классификатор — на GPT-5.4 mini (500), а живой ответ на вопрос — на GPT-5.4 (800).
+    // Классификация и текстовый ответ используют mini с разными лимитами вывода.
     Http::assertSent(fn ($r) => str_contains($r->url(), 'api.openai.com')
         && $r['model'] === 'gpt-5.4-mini'
         && $r['max_output_tokens'] === 500);
     Http::assertSent(fn ($r) => str_contains($r->url(), 'api.openai.com')
-        && $r['model'] === 'gpt-5.4'
+        && $r['model'] === 'gpt-5.4-mini'
         && $r['max_output_tokens'] === 800);
 });
 
