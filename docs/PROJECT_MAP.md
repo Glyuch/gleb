@@ -97,6 +97,7 @@ Behind `auth` + `admin`. **Blade.** Live and data-driven (rebuilt from the stati
 - **Telegram:** при `NUTRITION_TELEGRAM_POLLING=true` команда `nutrition:poll` вызывает `getUpdates` каждые 10 секунд через Laravel Scheduler. Позиция Telegram и задания фиксируются одной транзакцией в БД. Вебхук в этом режиме отключён.
 - **Сервер:** `php artisan schedule:run` каждую минуту, обработчик `php artisan queue:work nutrition --timeout=210`. Соединение очереди `nutrition` использует общую БД и срок резервирования 240 секунд. `nutrition:tick` отвечает за напоминания.
 - **Доступ к API:** `NUTRITION_PROXY_URL` применяется только к HTTP-запросам Telegram и OpenAI, включая загрузку фото и материалов.
+- **Дневник фото:** `nutrition_meal_entries` хранит подтверждённый состав и время, `nutrition_meal_drafts` — черновики, `nutrition_meal_photos` — кадры. Все записи связаны с профилем через приём или черновик. Плановые окна хранятся в `nutrition_meals`.
 - **Код:** `app/Console/Commands/NutritionPoll.php`, `app/Jobs/ProcessNutritionUpdate.php`, `app/Actions/Nutrition/`, `app/Support/Nutrition/`, таблицы `nutrition_*`. Админка `/admin/nutrition`, подписанная статистика `/nutrition/s/{profile}`.
 
 ## Adding a new project
