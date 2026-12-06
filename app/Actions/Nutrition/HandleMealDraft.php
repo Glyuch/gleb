@@ -5,12 +5,14 @@ namespace App\Actions\Nutrition;
 use App\Jobs\AnalyzeNutritionMealDraft;
 use App\Jobs\EvaluateNutritionMealEntry;
 use App\Models\NutritionMealDraft;
+use App\Models\NutritionMealEntry;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\ConfirmMealDraft;
 use App\Support\Nutrition\DiaryPhotoAnalysis;
 use App\Support\Nutrition\MealDiary;
 use App\Support\Nutrition\MealDraftMessages;
 use App\Support\Nutrition\MealDraftTarget;
+use App\Support\Nutrition\Planner;
 use App\Support\Nutrition\TelegramClient;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -120,12 +122,7 @@ class HandleMealDraft
         }
 
         if ($draft->state === 'confirmed') {
-            if ($action === 'eval' && $draft->entry_id !== null) {
-                $entry = MealDiary::entries($profile)->find($draft->entry_id);
-                if ($entry !== null) {
-                    EvaluateNutritionMealEntry::dispatch($draft->id, $entry->version)->onConnection('nutrition');
-                }
-            }
+            $this->confirmedAction($action, $target, $draft, $profile);
 
             return;
         }
@@ -144,10 +141,77 @@ class HandleMealDraft
         };
     }
 
+    public function editEntry(NutritionMealEntry $entry, NutritionProfile $profile, int $chatId, ?string $correction = null): void
+    {
+        $draft = NutritionMealDraft::query()->create([
+            'profile_id' => $profile->id, 'chat_id' => $chatId, 'target_entry_id' => $entry->id,
+            'target_planned_meal_id' => $entry->planned_meal_id, 'target_type' => $entry->type,
+            'target_explicit' => true, 'eaten_timestamp' => $entry->eaten_timestamp,
+            'collect_until' => now()->timestamp, 'target_version' => $entry->version, 'state' => 'ready',
+            'proposed_items' => $entry->composition, 'editing' => true, 'replaces_composition' => true,
+        ]);
+        if ($correction !== null) {
+            $this->correct($draft, $profile, $correction);
+
+            return;
+        }
+
+        $this->messages->show($draft, $profile, notice: 'Напиши, какие продукты добавить, заменить или убрать.');
+    }
+
+    private function confirmedAction(string $action, string $target, NutritionMealDraft $draft, NutritionProfile $profile): void
+    {
+        $entry = MealDiary::entries($profile)->find($draft->entry_id);
+        if ($entry === null) {
+            return;
+        }
+        $tg = $this->telegram($profile);
+
+        if ($action === 'eval') {
+            if ($entry->evaluated_version === $entry->version && filled($entry->feedback)) {
+                $tg->send(e($entry->feedback), null, 'meal_evaluation', $draft->chat_id);
+            } else {
+                EvaluateNutritionMealEntry::dispatch($draft->id, $entry->version)->onConnection('nutrition');
+            }
+
+            return;
+        }
+        if ($action === 'revise') {
+            $this->editEntry($entry, $profile, $draft->chat_id);
+
+            return;
+        }
+        if ($action === 'remove') {
+            $tg->send('Отменить запись «'.MealDiary::label($entry->type).'» за '.$entry->eatenAt($profile->tz())->format('d.m H:i').'?', [
+                [$this->messages->button($draft, 'Подтвердить отмену', 'delete', (string) $entry->version)],
+            ], chatId: $draft->chat_id);
+
+            return;
+        }
+        if ($action === 'delete' && ctype_digit($target)) {
+            $cancelled = DB::transaction(function () use ($entry, $profile, $target): bool {
+                $record = MealDiary::entries($profile)->lockForUpdate()->find($entry->id);
+                if ($record === null || $record->version !== (int) $target) {
+                    return false;
+                }
+                if ($record->plannedMeal !== null) {
+                    Planner::cancelMeal($profile, $record->plannedMeal);
+                } else {
+                    MealDiary::cancelRecord($record);
+                }
+
+                return true;
+            }, attempts: 3);
+            $tg->send($cancelled ? 'Запись отменена.' : 'Запись обновилась. Проверь её в дневнике.', chatId: $draft->chat_id);
+        }
+    }
+
     private function answerHistory(string $text, NutritionProfile $profile, int $chatId): bool
     {
         $type = MealDraftTarget::type($text);
-        if (! preg_match('/(?:что\b.*\bел[аи]?|что\b.*\bсъел[аи]?|какой состав|что было в)/iu', $text)) {
+        $personal = preg_match('/(?:что\s+(?:я\s+)?(?:ел[аи]?|съел[аи]?)|что я записал[аи]?)/iu', $text);
+        $aboutMeal = $type !== null && preg_match('/какой состав|что было в/iu', $text);
+        if (! $personal && ! $aboutMeal) {
             return false;
         }
         $date = MealDraftTarget::date($text, $profile->now()) ?? $profile->now()->toDateString();
@@ -209,7 +273,11 @@ class HandleMealDraft
             $count = $entry->photos_count + (filled($entry->plannedMeal?->photo_file_id) ? 1 : 0);
             $text = 'Записал: '.MealDiary::label($entry->type).' · '.$entry->eatenAt($profile->tz())->format('d.m H:i')
                 ."\n".e(MealDiary::describe($entry->composition))."\nФото: ".$count;
-            $this->telegram($profile)->send($text, null, 'meal_saved', $draft->chat_id, ['meal_draft_id' => $draft->id]);
+            $buttons = [
+                [$this->messages->button($draft, 'Изменить состав', 'revise'), $this->messages->button($draft, 'Разбор', 'eval')],
+                [$this->messages->button($draft, 'Отменить запись', 'remove')],
+            ];
+            $this->telegram($profile)->send($text, $buttons, 'meal_saved', $draft->chat_id, ['meal_draft_id' => $draft->id]);
         } elseif ($result === 'changed') {
             $this->messages->show($draft->refresh(), $profile, notice: 'Запись обновилась. Проверь итоговый состав.');
         } elseif ($result === 'unavailable' && in_array($draft->refresh()->state, NutritionMealDraft::OPEN_STATES, true)) {

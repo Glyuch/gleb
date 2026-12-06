@@ -128,9 +128,9 @@ class TelegramClient
      *
      * @return array{media_type: string, data: string}|null
      */
-    public function downloadPhotoBase64(string $fileId): ?array
+    public function downloadPhotoBase64(string $fileId, ?int $timeout = null): ?array
     {
-        $file = $this->api('getFile', ['file_id' => $fileId]);
+        $file = $this->apiRaw('getFile', ['file_id' => $fileId], $timeout);
         $filePath = $file['file_path'] ?? null;
 
         if ($filePath === null) {
@@ -139,7 +139,7 @@ class TelegramClient
 
         try {
             $url = "https://api.telegram.org/file/bot{$this->token}/{$filePath}";
-            $response = $this->http()->get($url);
+            $response = $this->http()->timeout($timeout ?? 30)->get($url);
 
             if (! $response->successful()) {
                 Log::warning('Nutrition TelegramClient: скачивание файла неуспешно.', ['status' => $response->status()]);
@@ -179,13 +179,13 @@ class TelegramClient
      *
      * @param  array<string, mixed>  $params
      */
-    public function apiRaw(string $method, array $params = []): mixed
+    public function apiRaw(string $method, array $params = [], ?int $timeout = null): mixed
     {
         try {
             $polling = $method === 'getUpdates';
             $response = $this->http()
-                ->timeout($polling ? 15 : 30)
-                ->retry($polling ? 1 : 2, 500, throw: false)
+                ->timeout($timeout ?? ($polling ? 15 : 30))
+                ->retry($polling || $timeout !== null ? 1 : 2, 500, throw: false)
                 ->post($this->endpoint($method), $params);
 
             if ($response->successful() && $response->json('ok') === true) {

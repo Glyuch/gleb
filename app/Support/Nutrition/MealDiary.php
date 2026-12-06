@@ -72,6 +72,13 @@ class MealDiary
         return $limit === null ? $result : $result->take($limit);
     }
 
+    public static function cancelRecord(NutritionMealEntry $entry): void
+    {
+        $entry->update(['cancelled_at' => now(), 'version' => $entry->version + 1]);
+        $entry->photos()->update(['entry_id' => null]);
+        $entry->drafts()->where('state', 'confirmed')->update(['state' => 'cancelled']);
+    }
+
     public static function label(string $type): string
     {
         return MealPlan::LABELS[$type] ?? 'Приём вне плана';

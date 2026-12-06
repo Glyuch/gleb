@@ -3,9 +3,12 @@
 use App\Jobs\AnalyzeNutritionMealDraft;
 use App\Jobs\EvaluateNutritionMealEntry;
 use App\Jobs\ProcessNutritionUpdate;
+use App\Models\NutritionMeal;
 use App\Models\NutritionMealDraft;
 use App\Models\NutritionMealEntry;
 use App\Models\NutritionMealPhoto;
+use App\Models\NutritionMetric;
+use App\Support\Nutrition\MealDiary;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Http;
@@ -114,20 +117,24 @@ it('keeps draft commands and confirmation scoped to the participant in a shared 
     expect(NutritionMealEntry::query()->count())->toBe(0);
 });
 
-function fakeDiaryRequests(): void
+function fakeDiaryRequests(string $kind = 'food'): void
 {
     Http::preventStrayRequests();
     Http::fake([
         'api.telegram.org/bot*/getFile' => Http::response(['ok' => true, 'result' => ['file_path' => 'photos/test.jpg']]),
         'api.telegram.org/file/*' => Http::response('image bytes'),
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 9000]]),
-        'api.openai.com/*' => function ($request) {
+        'api.openai.com/*' => function ($request) use ($kind) {
             $input = $request['input'][0]['content'];
             $prompt = $input[array_key_last($input)]['text'];
             $count = count($input) - 1;
-            if ($count > 0) {
+            if ($count > 0 && $kind === 'steps') {
+                $payload = ['frames' => [['kind' => 'steps', 'steps' => 8120]]];
+            } elseif ($count > 0) {
                 $foods = $count === 2 ? ['Гречка', 'Курица'] : ['Салат'];
                 $payload = ['frames' => array_map(fn (string $food) => ['kind' => 'food', 'items' => [['name' => $food]], 'question' => null], $foods)];
+            } elseif (str_contains($prompt, 'только огурец')) {
+                $payload = ['items' => [['name' => 'Огурец']]];
             } elseif (str_contains($prompt, 'Поправь список')) {
                 $payload = ['items' => [['name' => 'Гречка'], ['name' => 'Курица'], ['name' => 'Огурец']]];
             } else {
@@ -156,11 +163,11 @@ function diaryText(int $from, int $chatId, string $text, ?int $reply = null): vo
     ]]))->handle();
 }
 
-function diaryCallback(int $from, int $chatId, NutritionMealDraft $draft, string $action): void
+function diaryCallback(int $from, int $chatId, NutritionMealDraft $draft, string $action, ?string $argument = null): void
 {
     (new ProcessNutritionUpdate(['callback_query' => [
         'from' => ['id' => $from], 'id' => 'test-callback',
-        'data' => 'diary:'.$action.':'.$draft->id.':'.$draft->version,
+        'data' => 'diary:'.$action.':'.$draft->id.':'.$draft->version.($argument === null ? '' : ':'.$argument),
         'message' => ['chat' => ['id' => $chatId, 'type' => 'group']],
     ]]))->handle();
 }
@@ -169,3 +176,79 @@ function analyzeDiaryDraft(NutritionMealDraft $draft): void
 {
     app()->call([(new AnalyzeNutritionMealDraft($draft->id, $draft->media_revision)), 'handle']);
 }
+
+it('moves a confirmed photo into a legacy meal on confirmation without shifting the old time', function () {
+    config(['nutrition.photo_diary' => true, 'nutrition.bot_token' => '777:test', 'nutrition.openai_key' => 'test']);
+    $this->travelTo(CarbonImmutable::parse('2026-12-06 22:30:00', 'Europe/Moscow'));
+    $profile = nutritionProfile(['telegram_user_id' => 101, 'main_chat_id' => -100500]);
+    $slot = NutritionMeal::query()->create([
+        'profile_id' => $profile->id, 'date' => $profile->now()->toDateString(),
+        'status' => 'eaten', 'type' => 'snack', 'eaten_at' => $profile->now()->setTime(16, 5),
+        'photo_file_id' => 'legacy-photo',
+    ]);
+    Queue::fake();
+    fakeDiaryRequests();
+
+    diaryPhoto(101, -100500, 3010);
+    $first = NutritionMealDraft::query()->sole();
+    analyzeDiaryDraft($first);
+    diaryCallback(101, -100500, $first->refresh(), 'set', 'new');
+    diaryCallback(101, -100500, $first->refresh(), 'ok');
+    $standalone = NutritionMealEntry::query()->sole();
+
+    diaryText(101, -100500, 'добавь в полдник', 3010);
+    $move = NutritionMealDraft::query()->latest('id')->firstOrFail();
+    expect($move->target_planned_meal_id)->toBe($slot->id)
+        ->and($standalone->refresh()->cancelled_at)->toBeNull();
+
+    diaryCallback(101, -100500, $move->refresh(), 'ok');
+
+    $history = MealDiary::history($profile);
+    expect($history)->toHaveCount(1)
+        ->and($history[0]['time'])->toBe('16:05')
+        ->and($history[0]['photo_count'])->toBe(2)
+        ->and($standalone->refresh()->cancelled_at)->not->toBeNull();
+});
+
+it('replaces confirmed composition and cancels the diary entry together with the linked slot', function () {
+    config(['nutrition.photo_diary' => true, 'nutrition.bot_token' => '777:test', 'nutrition.openai_key' => 'test']);
+    $this->travelTo(CarbonImmutable::parse('2026-12-06 16:00:00', 'Europe/Moscow'));
+    $profile = nutritionProfile(['telegram_user_id' => 101, 'main_chat_id' => -100500]);
+    Queue::fake();
+    fakeDiaryRequests();
+    diaryPhoto(101, -100500, 4010, 'Полдник');
+    $draft = NutritionMealDraft::query()->sole();
+    analyzeDiaryDraft($draft);
+    diaryCallback(101, -100500, $draft->refresh(), 'ok');
+    $confirmed = NutritionMealEntry::query()->sole();
+    expect($confirmed->composition)->toBe([['name' => 'Салат']]);
+
+    diaryCallback(101, -100500, $draft->refresh(), 'revise');
+    diaryText(101, -100500, 'только огурец');
+    $edit = NutritionMealDraft::query()->latest('id')->firstOrFail();
+    diaryCallback(101, -100500, $edit, 'ok');
+
+    expect($confirmed->refresh()->composition)->toBe([['name' => 'Огурец']])
+        ->and($confirmed->photos()->count())->toBe(1);
+
+    diaryCallback(101, -100500, $edit->refresh(), 'delete', (string) $confirmed->version);
+
+    expect($confirmed->refresh()->cancelled_at)->not->toBeNull()
+        ->and($confirmed->plannedMeal->status)->toBe('pending')
+        ->and(MealDiary::history($profile))->toBeEmpty();
+});
+
+it('keeps the successful step screenshot path and leaves no meal draft to confirm', function () {
+    config(['nutrition.photo_diary' => true, 'nutrition.bot_token' => '777:test', 'nutrition.openai_key' => 'test']);
+    $profile = nutritionProfile(['telegram_user_id' => 101, 'main_chat_id' => -100500]);
+    Queue::fake();
+    fakeDiaryRequests('steps');
+    diaryPhoto(101, -100500, 5010);
+    $draft = NutritionMealDraft::query()->sole();
+
+    analyzeDiaryDraft($draft);
+
+    expect($draft->refresh()->state)->toBe('cancelled')
+        ->and(NutritionMetric::query()->where('profile_id', $profile->id)->where('type', 'steps')->value('value'))->toEqual(8120)
+        ->and(NutritionMealEntry::query()->count())->toBe(0);
+});

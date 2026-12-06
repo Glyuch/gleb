@@ -66,11 +66,27 @@ class MealDraftTarget
             ->where('chat_id', $chatId)->find($draftId);
     }
 
+    public static function legacySlotFromReply(NutritionProfile $profile, int $chatId, int $messageId): ?NutritionMeal
+    {
+        $message = NutritionMessage::query()->where('profile_id', $profile->id)
+            ->where('direction', 'in')->where('kind', 'photo')->where('telegram_message_id', $messageId)
+            ->where('meta->chat_id', $chatId)->first();
+        $photos = $message?->meta['message']['photo'] ?? [];
+        $file = end($photos)['file_id'] ?? null;
+
+        return is_string($file) ? NutritionMeal::query()->where('profile_id', $profile->id)
+            ->where('status', 'eaten')->where('photo_file_id', $file)->first() : null;
+    }
+
     public static function apply(NutritionMealDraft $draft, NutritionProfile $profile, string $text, ?NutritionMealDraft $reply = null): void
     {
         $reference = CarbonImmutable::createFromTimestampUTC($draft->eaten_timestamp)->setTimezone($profile->tz());
         $date = self::date($text, $reference);
         $type = self::type($text);
+
+        if ($date !== null) {
+            $draft->eaten_timestamp = CarbonImmutable::parse($date.' '.$reference->format('H:i:s'), $profile->tz())->timestamp;
+        }
 
         if (preg_match('/(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/', $text, $time)) {
             $draft->eaten_timestamp = ($date === null ? $reference : CarbonImmutable::parse($date, $profile->tz()))

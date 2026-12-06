@@ -43,7 +43,7 @@ class AnalyzeNutritionMealDraft implements ShouldQueue
         $images = [];
         $observations = [];
         foreach ($frames as $photo) {
-            $image = $tg->downloadPhotoBase64($photo->file_id);
+            $image = $tg->downloadPhotoBase64($photo->file_id, timeout: 7);
             if ($image !== null) {
                 $images[$photo->id] = $image;
             }

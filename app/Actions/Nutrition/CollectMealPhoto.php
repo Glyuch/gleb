@@ -57,6 +57,17 @@ class CollectMealPhoto
             $draft->fill(['state' => 'collecting', 'collect_until' => now()->timestamp + $delay]);
             if (filled($caption) || ! $draft->exists) {
                 MealDraftTarget::apply($draft, $profile, $caption, $reply);
+                if ($reply === null && $replyId > 0) {
+                    $legacySlot = MealDraftTarget::legacySlotFromReply($profile, $chatId, $replyId);
+                    if ($legacySlot !== null) {
+                        MealDraftTarget::choose($draft, $profile, 's'.$legacySlot->id);
+                    }
+                }
+            }
+            $replacement = $profile->waiting('replace_photo');
+            if (! $draft->exists && ! $draft->target_explicit && is_numeric($replacement)) {
+                MealDraftTarget::choose($draft, $profile, 's'.$replacement);
+                $profile->clearWaiting('replace_photo');
             }
             $draft->save();
             $draft->photos()->create([

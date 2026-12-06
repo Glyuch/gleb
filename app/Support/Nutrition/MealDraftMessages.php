@@ -19,6 +19,7 @@ class MealDraftMessages
         $needsTarget = self::needsTarget($draft);
         $items = $draft->proposed_items ?? [];
         $target = match (true) {
+            $draft->replaces_composition && $entry !== null => 'уточнение записи «'.MealDiary::label($entry->type).'» '.$entry->eatenAt($profile->tz())->format('d.m H:i'),
             $entry !== null => 'добавление к записи «'.MealDiary::label($entry->type).'» '.$entry->eatenAt($profile->tz())->format('d.m H:i'),
             $slot?->status === 'eaten' => 'добавление к записи «'.MealDiary::label($slot->type).'» '.$slot->date->format('d.m').' '.$slot->eaten_at?->format('H:i'),
             $slot !== null => MealDiary::label($slot->type).' · '.$at->format('d.m H:i'),
@@ -34,12 +35,17 @@ class MealDraftMessages
         $buttons = [];
         if ($draft->state === 'ready') {
             if ($items !== []) {
-                $lines[] = 'По фото: '.e(MealDiary::describe($items)).'.';
+                $lines[] = ($draft->replaces_composition ? 'Состав: ' : 'По фото: ').e(MealDiary::describe($items)).'.';
                 if (filled($draft->question)) {
                     $lines[] = e($draft->question);
                 }
-                if ($entry !== null && $entry->composition !== []) {
+                if ($entry !== null && $entry->composition !== [] && ! $draft->replaces_composition) {
                     $lines[] = 'После объединения: '.e(MealDiary::describe(MealDiary::merge($entry->composition, $items))).'.';
+                    $existingNames = array_map(fn (array $item) => MealDiary::key($item['name']), $entry->composition);
+                    $newNames = array_map(fn (array $item) => MealDiary::key($item['name']), $items);
+                    if (array_intersect($existingNames, $newNames) !== []) {
+                        $lines[] = 'Есть совпадение с сохранённым составом. Если это добавка, уточни итоговую порцию.';
+                    }
                 }
             } else {
                 $lines[] = 'Напиши, что было на фото, ответом на это сообщение.';
@@ -48,7 +54,9 @@ class MealDraftMessages
             if ($items !== [] && ! $needsTarget && ! $draft->editing) {
                 $buttons[] = [$this->button($draft, $draft->source_photo_id ? 'Подтвердить перенос' : 'Всё верно', 'ok')];
             }
-            $buttons[] = [$this->button($draft, 'Уточнить состав', 'edit'), $this->button($draft, 'Выбрать приём', 'pick')];
+            $buttons[] = $draft->replaces_composition
+                ? [$this->button($draft, 'Уточнить состав', 'edit')]
+                : [$this->button($draft, 'Уточнить состав', 'edit'), $this->button($draft, 'Выбрать приём', 'pick')];
             if ($draft->photos()->get()->contains(fn ($photo) => ($photo->observations['kind'] ?? null) === 'failed')) {
                 $buttons[] = [$this->button($draft, 'Повторить распознавание', 'retry')];
             }
@@ -72,7 +80,15 @@ class MealDraftMessages
         $buttons[] = [$this->button($draft, 'Отменить', 'cancel')];
         $tg = app(TelegramClient::class);
         $tg->profileId = $profile->id;
-        $messageId = $tg->send(implode("\n", $lines), $buttons, 'meal_draft', $draft->chat_id, ['meal_draft_id' => $draft->id]);
+        $text = implode("\n", $lines);
+        if ($draft->prompt_message_id !== null && $tg->api('editMessageText', [
+            'chat_id' => $draft->chat_id, 'message_id' => $draft->prompt_message_id, 'text' => $text,
+            'parse_mode' => 'HTML', 'reply_markup' => ['inline_keyboard' => $buttons],
+        ]) !== null) {
+            return true;
+        }
+
+        $messageId = $tg->send($text, $buttons, 'meal_draft', $draft->chat_id, ['meal_draft_id' => $draft->id]);
         if ($messageId !== null) {
             NutritionMealDraft::query()->whereKey($draft->id)->where('version', $draft->version)
                 ->update(['prompt_message_id' => $messageId]);

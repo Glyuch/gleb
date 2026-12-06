@@ -13,7 +13,7 @@ class NutritionMealDraft extends Model
         'profile_id', 'chat_id', 'album_id', 'target_entry_id', 'target_planned_meal_id',
         'entry_id', 'source_photo_id', 'target_type', 'target_date', 'target_explicit',
         'eaten_timestamp', 'collect_until', 'media_revision', 'version', 'target_version',
-        'state', 'proposed_items', 'confirmed_items', 'question', 'editing', 'prompt_message_id',
+        'state', 'proposed_items', 'confirmed_items', 'question', 'editing', 'prompt_message_id', 'replaces_composition',
     ];
 
     protected $attributes = ['state' => 'collecting', 'version' => 1, 'media_revision' => 1];
@@ -24,7 +24,7 @@ class NutritionMealDraft extends Model
             'chat_id' => 'integer', 'target_date' => 'immutable_date', 'target_explicit' => 'boolean',
             'eaten_timestamp' => 'integer', 'collect_until' => 'integer', 'media_revision' => 'integer',
             'version' => 'integer', 'target_version' => 'integer', 'proposed_items' => 'array',
-            'confirmed_items' => 'array', 'editing' => 'boolean', 'prompt_message_id' => 'integer',
+            'confirmed_items' => 'array', 'editing' => 'boolean', 'prompt_message_id' => 'integer', 'replaces_composition' => 'boolean',
         ];
     }
 

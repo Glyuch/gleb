@@ -5,6 +5,7 @@ namespace App\Support\Nutrition;
 use App\Models\NutritionMeal;
 use App\Models\NutritionProfile;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 
 class Planner
 {
@@ -127,16 +128,23 @@ class Planner
      */
     public static function cancelMeal(NutritionProfile $profile, NutritionMeal $meal): void
     {
-        $meal->update([
-            'status' => 'pending',
-            'eaten_at' => null,
-            'photo_file_id' => null,
-            'ai_feedback' => null,
-            'score' => null,
-            'rating' => null,
-        ]);
+        DB::transaction(function () use ($profile, $meal): void {
+            $entry = MealDiary::entries($profile)->where('planned_meal_id', $meal->id)->lockForUpdate()->first();
+            if ($entry !== null) {
+                MealDiary::cancelRecord($entry);
+            }
 
-        self::recalculate($profile, self::dateOf($meal, $profile->tz()));
+            $meal->update([
+                'status' => 'pending',
+                'eaten_at' => null,
+                'photo_file_id' => null,
+                'ai_feedback' => null,
+                'score' => null,
+                'rating' => null,
+            ]);
+
+            self::recalculate($profile, self::dateOf($meal, $profile->tz()));
+        }, attempts: 3);
     }
 
     /**

@@ -70,7 +70,7 @@ class ConfirmMealDraft
             }
 
             $entry->fill([
-                'composition' => MealDiary::merge($entry->composition, $draft->proposed_items),
+                'composition' => $draft->replaces_composition ? $draft->proposed_items : MealDiary::merge($entry->composition, $draft->proposed_items),
                 'version' => $entry->exists ? $entry->version + 1 : 1,
                 'score' => null, 'rating' => null, 'feedback' => null, 'evaluated_version' => null,
             ]);
@@ -101,17 +101,17 @@ class ConfirmMealDraft
         $photo->update(['entry_id' => $target->id, 'draft_id' => $draft->id]);
 
         $remaining = $sourceDraft->photos()->get();
-        $movedNames = array_map(fn (array $item) => MealDiary::key($item['name']), $photo->observations['items'] ?? []);
-        $remainingNames = $remaining->flatMap(fn ($frame) => $frame->observations['items'] ?? [])
+        $movedItems = $remaining->isEmpty() ? $sourceDraft->confirmed_items ?? [] : $photo->observations['items'] ?? [];
+        $movedNames = array_map(fn (array $item) => MealDiary::key($item['name']), $movedItems);
+        $sourceNames = $source->photos()->get()->flatMap(fn ($frame) => $frame->observations['items'] ?? [])
             ->map(fn (array $item) => MealDiary::key($item['name']))->all();
-        $exclusive = array_diff($movedNames, $remainingNames);
+        $remove = array_diff($movedNames, $sourceNames);
         $sourceDraft->update(['confirmed_items' => $remaining->isEmpty() ? [] : array_values(array_filter(
             $sourceDraft->confirmed_items ?? [],
-            fn (array $item) => ! in_array(MealDiary::key($item['name']), $exclusive, true),
+            fn (array $item) => ! in_array(MealDiary::key($item['name']), $remove, true),
         ))]);
-
-        $composition = MealDiary::merge(...$source->drafts()->where('state', 'confirmed')->get()
-            ->pluck('confirmed_items')->filter()->all());
+        $composition = array_values(array_filter($source->composition,
+            fn (array $item) => ! in_array(MealDiary::key($item['name']), $remove, true)));
         $cancelled = $composition === [] && $source->photos()->doesntExist() && ! $source->legacy_fact;
         $source->update([
             'composition' => $composition, 'version' => $source->version + 1, 'score' => null,

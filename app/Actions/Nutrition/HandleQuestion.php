@@ -6,6 +6,7 @@ use App\Models\NutritionMeal;
 use App\Models\NutritionMessage;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\Address;
+use App\Support\Nutrition\MealDiary;
 use App\Support\Nutrition\MealIntent;
 use App\Support\Nutrition\MealLogger;
 use App\Support\Nutrition\MealPlan;
@@ -189,6 +190,15 @@ class HandleQuestion
      */
     private function applyReeval(TelegramClient $tg, NutritionProfile $profile, NutritionMeal $meal, string $text, CarbonImmutable $now, ?int $chatId): void
     {
+        if (config('nutrition.photo_diary') && $chatId !== null) {
+            $entry = MealDiary::entries($profile)->where('planned_meal_id', $meal->id)->first();
+            if ($entry !== null) {
+                app(HandleMealDraft::class)->editEntry($entry, $profile, $chatId, $text);
+
+                return;
+            }
+        }
+
         $eval = MealLogger::reevaluate($profile, $meal, $text);
 
         // (1) Полный сбой модели — ничего осмысленного не пришло. Приём не портим.
