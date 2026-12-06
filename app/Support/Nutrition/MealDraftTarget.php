@@ -15,12 +15,16 @@ class MealDraftTarget
     private const TYPES = [
         'breakfast' => 'завтрак[ауе]?',
         'lunch' => 'обед[ауе]?',
-        'snack' => 'полдник[ауе]?|перекус[ауе]?',
+        'snack' => 'полдник[ауе]?',
         'dinner' => 'ужин[ауе]?',
     ];
 
     public static function type(string $text): ?string
     {
+        if (preg_match('/(?<!\pL)перекус(?:[ауме]|ил[аи]?|ы)?(?!\pL)|между\s+(?:при[её]мами|завтраком\s+и|обедом\s+и|полдником\s+и)/iu', $text)) {
+            return MealDiary::EXTRA_SNACK;
+        }
+
         foreach (self::TYPES as $type => $pattern) {
             if (preg_match('/(?<!\pL)(?:'.$pattern.')(?!\pL)/iu', $text)) {
                 return $type;
@@ -62,8 +66,14 @@ class MealDraftTarget
         $draftId = $meta['meal_draft_id'] ?? NutritionMealPhoto::query()->where('chat_id', $chatId)
             ->where('message_id', $messageId)->value('draft_id');
 
-        return $draftId === null ? null : NutritionMealDraft::query()->where('profile_id', $profile->id)
-            ->where('chat_id', $chatId)->find($draftId);
+        $drafts = NutritionMealDraft::query()->where('profile_id', $profile->id)->where('chat_id', $chatId);
+        if ($draftId !== null) {
+            return $drafts->find($draftId);
+        }
+
+        $textDrafts = $drafts->where('text_message_id', $messageId)->limit(2)->get();
+
+        return $textDrafts->count() === 1 ? $textDrafts->first() : null;
     }
 
     public static function legacySlotFromReply(NutritionProfile $profile, int $chatId, int $messageId): ?NutritionMeal
@@ -110,8 +120,9 @@ class MealDraftTarget
         $draft->fill([
             'target_type' => $type, 'target_date' => $date, 'target_entry_id' => null,
             'target_planned_meal_id' => null, 'target_version' => null, 'target_explicit' => true,
+            'target_addition' => self::addition($text),
         ]);
-        if (self::addition($text)) {
+        if ($draft->target_addition) {
             $matches = self::recent($draft, $profile);
             $today = $matches->where('date', $reference->toDateString());
             $exact = $date === null ? $today : $matches;
@@ -119,6 +130,12 @@ class MealDraftTarget
                 $choice = $exact->first();
                 self::choose($draft, $profile, self::code($choice));
             }
+
+            return;
+        }
+
+        if ($type === MealDiary::EXTRA_SNACK) {
+            self::choose($draft, $profile, 'snack');
 
             return;
         }
@@ -134,10 +151,11 @@ class MealDraftTarget
 
     public static function choose(NutritionMealDraft $draft, NutritionProfile $profile, string $choice): bool
     {
-        if ($choice === 'new') {
+        if (in_array($choice, ['new', 'snack'], true)) {
             $draft->fill([
-                'target_entry_id' => null, 'target_planned_meal_id' => null,
-                'target_version' => null, 'target_type' => 'extra', 'target_explicit' => true,
+                'target_entry_id' => null, 'target_planned_meal_id' => null, 'target_version' => null,
+                'target_type' => $choice === 'snack' ? MealDiary::EXTRA_SNACK : 'extra',
+                'target_explicit' => true, 'target_addition' => false,
             ]);
 
             return true;

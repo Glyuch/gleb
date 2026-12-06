@@ -36,6 +36,13 @@ class MealIntent
         reply — тёплая короткая реакция на еду (для meal_report) ИЛИ ответ на вопрос (для question), в стиле нутрициолога.
         TXT;
 
+    private const UNPLANNED_SNACK_HINT = <<<'TXT'
+        Для фактически съеденного внепланового перекуса используй meal="extra_snack", даже если он пришёлся на окно другого приёма.
+        Примеры: «перекусил яблоком», «съел йогурт между обедом и ужином», «до завтрака съел банан», «перекусил раньше полдника».
+        Явно названный плановый полдник остаётся meal="snack", даже если он был раньше обычного. «Можно перекусить?», «если перекушу» и «не перекусывал» не являются отчётом.
+        Для extra_snack добавь items как список {"name":"название продукта","portion":"порция, если указана"}. Используй только продукты, которые назвал клиент. Укажи date в формате YYYY-MM-DD, если пользователь задал другую дату или день, например «вчера». Обычный reply касается плановых приёмов.
+        TXT;
+
     /**
      * Доп-инструкция про intent=correct_meal. Подмешивается ТОЛЬКО когда за сегодня
      * есть разобранный (СЪЕДЕН) приём — иначе переоценивать нечего, и обычный
@@ -62,7 +69,7 @@ class MealIntent
         TXT;
 
     /**
-     * @return array{intent: string, reports: array<int, array{meal: ?string, time: ?string, food: string, score: ?int, composition_ok: ?bool, forbidden: array<int, string>, comment: ?string}>, reply: string, target: ?string, resend_photo: bool}|null
+     * @return array{intent: string, reports: array<int, array{meal: ?string, time: ?string, food: string, items?: array, date?: ?string, score: ?int, composition_ok: ?bool, forbidden: array<int, string>, comment: ?string}>, reply: string, target: ?string, resend_photo: bool}|null
      */
     public static function classify(NutritionProfile $profile, string $text, CarbonImmutable $now, ?int $chatId = null): ?array
     {
@@ -75,6 +82,10 @@ class MealIntent
             ->exists();
 
         $instruction = self::INSTRUCTION;
+        $allowUnplanned = config('nutrition.photo_diary') && $chatId !== null;
+        if ($allowUnplanned) {
+            $instruction .= "\n\n".self::UNPLANNED_SNACK_HINT;
+        }
         if ($hasEvaluated) {
             $instruction .= "\n\n".self::CORRECT_MEAL_HINT."\n\n".self::CANCEL_MEAL_HINT;
         }
@@ -133,26 +144,35 @@ class MealIntent
                 }
 
                 $meal = $report['meal'] ?? null;
-                if (! in_array($meal, MealPlan::TYPES, true)) {
+                $isSnack = $allowUnplanned && $meal === MealDiary::EXTRA_SNACK;
+                if (! $isSnack && ! in_array($meal, MealPlan::TYPES, true)) {
                     $meal = null;
                 }
 
                 $time = $report['time'] ?? null;
-                if (! is_string($time) || ! preg_match('/^\d{1,2}:\d{2}$/', $time)) {
+                if (! is_string($time) || ! preg_match('/^(?:[01]?\d|2[0-3]):[0-5]\d$/D', $time)) {
                     $time = null;
                 }
 
                 $extra = MealLogger::ratingExtra(is_array($report) ? $report : []);
 
-                $reports[] = [
+                $food = $report['food'] ?? null;
+                $parsed = [
                     'meal' => $meal,
                     'time' => $time,
-                    'food' => (string) ($report['food'] ?? ''),
+                    'food' => is_string($food) ? $food : '',
                     'score' => MealLogger::validScore($report['score'] ?? null),
                     'composition_ok' => $extra['composition_ok'],
                     'forbidden' => $extra['forbidden'],
                     'comment' => $extra['comment'],
                 ];
+                if ($isSnack) {
+                    $parsed['items'] = DiaryPhotoAnalysis::items($report['items'] ?? []);
+                    $date = $report['date'] ?? null;
+                    $parsed['date'] = is_string($date) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts)
+                        && checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]) ? $date : null;
+                }
+                $reports[] = $parsed;
             }
         }
 

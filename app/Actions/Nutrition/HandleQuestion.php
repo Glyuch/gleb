@@ -73,7 +73,18 @@ class HandleQuestion
 
         // Отчёт о еде — записываем приёмы; иначе отправляем ответ ИИ.
         if ($intent['intent'] === 'meal_report' && $intent['reports'] !== []) {
-            MealLogger::logReports($update, $profile, $now, $intent['reports'], $intent['reply']);
+            $planned = [];
+            foreach ($intent['reports'] as $index => $report) {
+                if ($report['meal'] === MealDiary::EXTRA_SNACK && $chatId !== null) {
+                    app(HandleMealDraft::class)->recordTextSnack($update['message'], $profile, $chatId, $report, $index);
+                } else {
+                    $planned[] = $report;
+                }
+            }
+
+            if ($planned !== []) {
+                MealLogger::logReports($update, $profile, $now, $planned, $intent['reply']);
+            }
 
             return;
         }

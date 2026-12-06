@@ -24,6 +24,7 @@ class MealDraftMessages
             $slot?->status === 'eaten' => 'добавление к записи «'.MealDiary::label($slot->type).'» '.$slot->date->format('d.m').' '.$slot->eaten_at?->format('H:i'),
             $slot !== null => MealDiary::label($slot->type).' · '.$at->format('d.m H:i'),
             $needsTarget => 'выбор записи «'.MealDiary::label($draft->target_type).'»',
+            $draft->target_type === MealDiary::EXTRA_SNACK => 'перекус вне плана · '.$at->format('d.m H:i'),
             default => 'новый приём · '.$at->format('d.m H:i'),
         };
 
@@ -35,7 +36,8 @@ class MealDraftMessages
         $buttons = [];
         if ($draft->state === 'ready') {
             if ($items !== []) {
-                $lines[] = ($draft->replaces_composition ? 'Состав: ' : 'По фото: ').e(MealDiary::describe($items)).'.';
+                $lines[] = ($draft->replaces_composition || $draft->text_report_index !== null ? 'Состав: ' : 'По фото: ')
+                    .e(MealDiary::describe($items)).'.';
                 if (filled($draft->question)) {
                     $lines[] = e($draft->question);
                 }
@@ -48,7 +50,9 @@ class MealDraftMessages
                     }
                 }
             } else {
-                $lines[] = 'Напиши, что было на фото, ответом на это сообщение.';
+                $lines[] = $draft->text_report_index !== null
+                    ? 'Напиши, что было на перекус, ответом на это сообщение.'
+                    : 'Напиши, что было на фото, ответом на это сообщение.';
             }
 
             if ($items !== [] && ! $needsTarget && ! $draft->editing) {
@@ -57,6 +61,9 @@ class MealDraftMessages
             $buttons[] = $draft->replaces_composition
                 ? [$this->button($draft, 'Уточнить состав', 'edit')]
                 : [$this->button($draft, 'Уточнить состав', 'edit'), $this->button($draft, 'Выбрать приём', 'pick')];
+            if (! $draft->replaces_composition && ! $chooseTarget && ! $needsTarget && $draft->target_type !== MealDiary::EXTRA_SNACK) {
+                $buttons[] = [$this->button($draft, 'Перекус', 'set', 'snack')];
+            }
             if ($draft->photos()->get()->contains(fn ($photo) => ($photo->observations['kind'] ?? null) === 'failed')) {
                 $buttons[] = [$this->button($draft, 'Повторить распознавание', 'retry')];
             }
@@ -74,7 +81,7 @@ class MealDraftMessages
                     $buttons[] = [$this->button($draft, MealDiary::label($candidate->type), 'set', 's'.$candidate->id)];
                 }
             }
-            $buttons[] = [$this->button($draft, 'Новый приём', 'set', 'new')];
+            $buttons[] = [$this->button($draft, 'Перекус', 'set', 'snack'), $this->button($draft, 'Новый приём', 'set', 'new')];
         }
 
         $buttons[] = [$this->button($draft, 'Отменить', 'cancel')];
@@ -100,7 +107,8 @@ class MealDraftMessages
     public static function needsTarget(NutritionMealDraft $draft): bool
     {
         return $draft->target_explicit && $draft->target_entry_id === null && $draft->target_planned_meal_id === null
-            && $draft->target_type !== null && $draft->target_type !== 'extra';
+            && $draft->target_type !== null
+            && ($draft->target_addition || ! in_array($draft->target_type, ['extra', MealDiary::EXTRA_SNACK], true));
     }
 
     public function button(NutritionMealDraft $draft, string $text, string $action, ?string $value = null): array

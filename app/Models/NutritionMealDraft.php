@@ -14,6 +14,7 @@ class NutritionMealDraft extends Model
         'entry_id', 'source_photo_id', 'target_type', 'target_date', 'target_explicit',
         'eaten_timestamp', 'collect_until', 'media_revision', 'version', 'target_version',
         'state', 'proposed_items', 'confirmed_items', 'question', 'editing', 'prompt_message_id', 'replaces_composition',
+        'text_message_id', 'text_report_index', 'target_addition',
     ];
 
     protected $attributes = ['state' => 'collecting', 'version' => 1, 'media_revision' => 1];
@@ -25,6 +26,7 @@ class NutritionMealDraft extends Model
             'eaten_timestamp' => 'integer', 'collect_until' => 'integer', 'media_revision' => 'integer',
             'version' => 'integer', 'target_version' => 'integer', 'proposed_items' => 'array',
             'confirmed_items' => 'array', 'editing' => 'boolean', 'prompt_message_id' => 'integer', 'replaces_composition' => 'boolean',
+            'text_message_id' => 'integer', 'text_report_index' => 'integer', 'target_addition' => 'boolean',
         ];
     }
 

@@ -10,6 +10,8 @@ use Illuminate\Support\Collection;
 
 class MealDiary
 {
+    public const EXTRA_SNACK = 'extra_snack';
+
     /** @return Builder<NutritionMealEntry> */
     public static function entries(NutritionProfile $profile): Builder
     {
@@ -81,7 +83,7 @@ class MealDiary
 
     public static function label(string $type): string
     {
-        return MealPlan::LABELS[$type] ?? 'Приём вне плана';
+        return $type === self::EXTRA_SNACK ? 'Перекус вне плана' : (MealPlan::LABELS[$type] ?? 'Приём вне плана');
     }
 
     public static function describe(array $items): string

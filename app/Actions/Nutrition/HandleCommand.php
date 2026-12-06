@@ -169,7 +169,7 @@ class HandleCommand
 
         foreach ($diary->whereNull('planned_meal_id') as $fact) {
             $lines[] = '• '.$fact['label'].' (в '.$fact['time'].') — '.e(MealDiary::describe($fact['composition']))
-                .' · фото '.$fact['photo_count'];
+                .($fact['photo_count'] > 0 ? ' · фото '.$fact['photo_count'] : '');
         }
 
         $lines[] = '';

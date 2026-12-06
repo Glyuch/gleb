@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\Nutrition\HandleMealDraft;
 use App\Jobs\AnalyzeNutritionMealDraft;
 use App\Jobs\EvaluateNutritionMealEntry;
 use App\Jobs\ProcessNutritionUpdate;
@@ -9,6 +10,7 @@ use App\Models\NutritionMealEntry;
 use App\Models\NutritionMealPhoto;
 use App\Models\NutritionMetric;
 use App\Support\Nutrition\MealDiary;
+use App\Support\Nutrition\Planner;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Http;
@@ -146,19 +148,19 @@ function fakeDiaryRequests(string $kind = 'food'): void
     ]);
 }
 
-function diaryPhoto(int $from, int $chatId, int $messageId, string $caption = '', ?string $albumId = null): void
+function diaryPhoto(int $from, int $chatId, int $messageId, string $caption = '', ?string $albumId = null, ?int $reply = null): void
 {
     (new ProcessNutritionUpdate(['message' => [
         'from' => ['id' => $from], 'chat' => ['id' => $chatId, 'type' => 'group'],
         'message_id' => $messageId, 'date' => now()->timestamp, 'caption' => $caption,
-        'media_group_id' => $albumId, 'photo' => [['file_id' => 'photo-'.$messageId]],
+        'media_group_id' => $albumId, 'reply_to_message' => ['message_id' => $reply], 'photo' => [['file_id' => 'photo-'.$messageId]],
     ]]))->handle();
 }
 
-function diaryText(int $from, int $chatId, string $text, ?int $reply = null): void
+function diaryText(int $from, int $chatId, string $text, ?int $reply = null, ?int $messageId = null): void
 {
     (new ProcessNutritionUpdate(['message' => [
-        'from' => ['id' => $from], 'chat' => ['id' => $chatId, 'type' => 'group'], 'text' => $text,
+        'from' => ['id' => $from], 'chat' => ['id' => $chatId, 'type' => 'group'], 'date' => now()->timestamp, 'message_id' => $messageId, 'text' => $text,
         'reply_to_message' => ['message_id' => $reply],
     ]]))->handle();
 }
@@ -251,4 +253,98 @@ it('keeps the successful step screenshot path and leaves no meal draft to confir
     expect($draft->refresh()->state)->toBe('cancelled')
         ->and(NutritionMetric::query()->where('profile_id', $profile->id)->where('type', 'steps')->value('value'))->toEqual(8120)
         ->and(NutritionMealEntry::query()->count())->toBe(0);
+});
+
+it('records a text snack once and preserves the scheduled meals and windows', function () {
+    config(['nutrition.photo_diary' => true, 'nutrition.bot_token' => '777:test', 'nutrition.openai_key' => 'test']);
+    $now = CarbonImmutable::parse('2026-12-06 11:15:00', 'Europe/Moscow');
+    $this->travelTo($now);
+    $profile = nutritionProfile(['telegram_user_id' => 101, 'main_chat_id' => -100500]);
+    Planner::ensureDay($profile, $now);
+    $schedule = NutritionMeal::query()->orderBy('id')->get()->toArray();
+    Queue::fake();
+    Http::preventStrayRequests();
+    Http::fake([
+        'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 9000]]),
+        'api.openai.com/*' => function ($request) {
+            $prompt = $request['input'][0]['content'][0]['text'];
+            expect($prompt)->toContain('meal="extra_snack"');
+            $payload = str_contains($prompt, 'Сообщение клиента: Можно перекусить?')
+                ? ['intent' => 'question', 'reports' => [], 'reply' => 'Это вопрос.']
+                : ['intent' => 'meal_report', 'reports' => [[
+                    'meal' => 'extra_snack', 'time' => '11:10', 'items' => [['name' => 'Яблоко', 'portion' => '1 шт.']],
+                ]]];
+
+            return Http::response(nutritionAiResponse(json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)));
+        },
+    ]);
+
+    diaryText(101, -100500, 'Можно перекусить?', messageId: 6100);
+    expect(NutritionMealDraft::query()->count())->toBe(0);
+    diaryText(101, -100500, 'Перекусил яблоком в 11:10', messageId: 6101);
+    diaryText(101, -100500, 'Перекусил яблоком в 11:10', messageId: 6101);
+    $entry = NutritionMealEntry::query()->sole();
+    expect($entry->type)->toBe(MealDiary::EXTRA_SNACK)
+        ->and($entry->planned_meal_id)->toBeNull()
+        ->and($entry->eatenAt($profile->tz())->format('H:i'))->toBe('11:10')
+        ->and($entry->composition)->toBe([['name' => 'Яблоко', 'portion' => '1 шт.']])
+        ->and(NutritionMeal::query()->orderBy('id')->get()->toArray())->toBe($schedule);
+    expect(NutritionMealDraft::query()->sole()->text_message_id)->toBe(6101);
+    Queue::assertPushed(EvaluateNutritionMealEntry::class, 1);
+
+    diaryText(101, -100500, '/today');
+    diaryText(101, -100500, 'Что я ел на перекус?');
+    Http::assertSent(fn ($request) => str_contains($request['text'] ?? '', 'План на сегодня')
+        && str_contains($request['text'] ?? '', 'Перекус вне плана (в 11:10) — Яблоко'));
+    Http::assertSent(fn ($request) => str_contains($request['text'] ?? '', 'Перекус вне плана · 11:10 — Яблоко'));
+});
+
+it('offers a separate snack button and saves it without consuming the afternoon slot', function () {
+    config(['nutrition.photo_diary' => true, 'nutrition.bot_token' => '777:test', 'nutrition.openai_key' => 'test']);
+    $this->travelTo(CarbonImmutable::parse('2026-12-06 16:00:00', 'Europe/Moscow'));
+    nutritionProfile(['telegram_user_id' => 101, 'main_chat_id' => -100500]);
+    Queue::fake();
+    fakeDiaryRequests();
+
+    diaryPhoto(101, -100500, 6200, 'Полдник');
+    $draft = NutritionMealDraft::query()->sole();
+    $slot = NutritionMeal::query()->findOrFail($draft->target_planned_meal_id);
+    analyzeDiaryDraft($draft);
+    Http::assertSent(fn ($request) => str_contains($request['reply_markup'] ?? '', ':set:'.($draft->id).':'.$draft->version.':snack'));
+
+    diaryCallback(101, -100500, $draft->refresh(), 'set', 'snack');
+    expect($draft->refresh()->target_type)->toBe(MealDiary::EXTRA_SNACK);
+    diaryCallback(101, -100500, $draft, 'ok');
+
+    $entry = NutritionMealEntry::query()->sole();
+    expect($entry->type)->toBe(MealDiary::EXTRA_SNACK)
+        ->and($entry->planned_meal_id)->toBeNull()
+        ->and($slot->refresh()->status)->toBe('pending');
+
+    diaryPhoto(101, -100500, 6201, 'Перекус между обедом и ужином');
+    $next = NutritionMealDraft::query()->latest('id')->firstOrFail();
+    expect($next->target_type)->toBe(MealDiary::EXTRA_SNACK)
+        ->and($next->target_planned_meal_id)->toBeNull();
+});
+
+it('can attach a later photo by replying to the original text that recorded a snack', function () {
+    config(['nutrition.photo_diary' => true, 'nutrition.bot_token' => '777:test', 'nutrition.openai_key' => 'test']);
+    $profile = nutritionProfile(['telegram_user_id' => 101, 'main_chat_id' => -100500]);
+    Queue::fake();
+    fakeDiaryRequests();
+    app(HandleMealDraft::class)->recordTextSnack(
+        ['message_id' => 6300, 'text' => 'Перекусил яблоком'], $profile, -100500, ['items' => [['name' => 'Яблоко']]], 0,
+    );
+    $entry = NutritionMealEntry::query()->sole();
+    $timestamp = $entry->eaten_timestamp;
+    $this->travel(2)->hours();
+    diaryPhoto(101, -100500, 6301, reply: 6300);
+    $draft = NutritionMealDraft::query()->latest('id')->firstOrFail();
+    expect($draft->target_entry_id)->toBe($entry->id);
+    analyzeDiaryDraft($draft);
+    diaryCallback(101, -100500, $draft->refresh(), 'ok');
+
+    expect(NutritionMealEntry::query()->count())->toBe(1)
+        ->and($entry->refresh()->eaten_timestamp)->toBe($timestamp)
+        ->and(array_column($entry->composition, 'name'))->toBe(['Яблоко', 'Салат']);
 });

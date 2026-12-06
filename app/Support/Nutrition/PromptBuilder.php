@@ -171,7 +171,7 @@ class PromptBuilder
         }
 
         foreach ($facts->whereNull('planned_meal_id') as $fact) {
-            $lines[] = '— Приём вне плана в '.$fact['time'].'. Подтверждённый состав: '.MealDiary::describe($fact['composition']).'.';
+            $lines[] = '— '.$fact['label'].' в '.$fact['time'].'. Подтверждённый состав: '.MealDiary::describe($fact['composition']).'.';
         }
 
         // Метрики за последние 7 дней.

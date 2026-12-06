@@ -64,7 +64,8 @@ class ConfirmMealDraft
                 $entry ??= new NutritionMealEntry(['profile_id' => $profile->id, 'planned_meal_id' => $slot?->id]);
                 $entry->fill([
                     'meal_date' => $slot?->date->toDateString() ?? $at->toDateString(),
-                    'type' => $slot?->type ?? 'extra', 'eaten_timestamp' => $at->timestamp,
+                    'type' => $slot?->type ?? ($draft->target_type === MealDiary::EXTRA_SNACK ? MealDiary::EXTRA_SNACK : 'extra'),
+                    'eaten_timestamp' => $at->timestamp,
                     'composition' => [], 'cancelled_at' => null, 'legacy_fact' => $slot?->status === 'eaten',
                 ]);
             }
@@ -105,7 +106,10 @@ class ConfirmMealDraft
         $movedNames = array_map(fn (array $item) => MealDiary::key($item['name']), $movedItems);
         $sourceNames = $source->photos()->get()->flatMap(fn ($frame) => $frame->observations['items'] ?? [])
             ->map(fn (array $item) => MealDiary::key($item['name']))->all();
-        $remove = array_diff($movedNames, $sourceNames);
+        $textNames = $source->drafts()->where('state', 'confirmed')->whereNotNull('text_report_index')->get()
+            ->flatMap(fn ($textDraft) => $textDraft->confirmed_items ?? [])
+            ->map(fn (array $item) => MealDiary::key($item['name']))->all();
+        $remove = array_diff($movedNames, $sourceNames, $textNames);
         $sourceDraft->update(['confirmed_items' => $remaining->isEmpty() ? [] : array_values(array_filter(
             $sourceDraft->confirmed_items ?? [],
             fn (array $item) => ! in_array(MealDiary::key($item['name']), $remove, true),
