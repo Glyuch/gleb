@@ -11,7 +11,7 @@ class NutritionMealEntry extends Model
 {
     protected $fillable = [
         'profile_id', 'planned_meal_id', 'meal_date', 'type', 'eaten_timestamp', 'composition',
-        'version', 'score', 'rating', 'feedback', 'evaluated_version', 'cancelled_at',
+        'version', 'score', 'rating', 'feedback', 'evaluated_version', 'cancelled_at', 'legacy_fact',
     ];
 
     protected $attributes = ['version' => 1];
@@ -21,7 +21,7 @@ class NutritionMealEntry extends Model
         return [
             'meal_date' => 'immutable_date', 'eaten_timestamp' => 'integer', 'composition' => 'array',
             'version' => 'integer', 'score' => 'integer', 'rating' => 'array',
-            'evaluated_version' => 'integer', 'cancelled_at' => 'immutable_datetime',
+            'evaluated_version' => 'integer', 'legacy_fact' => 'boolean', 'cancelled_at' => 'immutable_datetime',
         ];
     }
 

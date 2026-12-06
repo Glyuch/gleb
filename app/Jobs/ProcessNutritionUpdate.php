@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Actions\Nutrition\HandleCallback;
 use App\Actions\Nutrition\HandleCommand;
+use App\Actions\Nutrition\HandleMealDraft;
 use App\Actions\Nutrition\HandleNumbers;
 use App\Actions\Nutrition\HandlePhoto;
 use App\Actions\Nutrition\HandleQuestion;
@@ -91,6 +92,10 @@ class ProcessNutritionUpdate implements ShouldQueue
             $this->logIncoming($profile);
             $this->route($profile);
         } catch (Throwable $e) {
+            if (config('nutrition.photo_diary') && isset($this->update['message']['photo'])) {
+                throw $e;
+            }
+
             Log::error('nutrition: ProcessNutritionUpdate failed', [
                 'message' => $e->getMessage(),
             ]);
@@ -278,6 +283,12 @@ class ProcessNutritionUpdate implements ShouldQueue
             $telegramMessageId = $message['message_id'] ?? null;
         }
 
+        if ($kind === 'photo' && $telegramMessageId !== null && config('nutrition.photo_diary')
+            && NutritionMessage::query()->where('profile_id', $profile->id)->where('direction', 'in')
+                ->where('telegram_message_id', $telegramMessageId)->where('meta->chat_id', Tg::chatId($this->update))->exists()) {
+            return;
+        }
+
         NutritionMessage::query()->create([
             'profile_id' => $profile->id,
             'direction' => 'in',
@@ -314,6 +325,11 @@ class ProcessNutritionUpdate implements ShouldQueue
         if (isset($message['photo'])) {
             app(HandlePhoto::class)->handle($update, $profile);
 
+            return;
+        }
+
+        $chatId = Tg::chatId($update);
+        if (config('nutrition.photo_diary') && $chatId !== null && app(HandleMealDraft::class)->text($message, $profile, $chatId)) {
             return;
         }
 

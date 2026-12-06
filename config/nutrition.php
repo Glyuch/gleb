@@ -6,6 +6,7 @@ return [
     'chat_id' => env('NUTRITION_CHAT_ID'),
     'openai_key' => env('OPENAI_API_KEY'),
     'webhook_secret' => env('NUTRITION_WEBHOOK_SECRET'),
+    'photo_diary' => env('NUTRITION_PHOTO_DIARY', false),
     'telegram_polling' => env('NUTRITION_TELEGRAM_POLLING', false),
     'proxy_url' => env('NUTRITION_PROXY_URL'),
     'timezone' => 'Europe/Moscow',

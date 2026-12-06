@@ -216,6 +216,7 @@ class Planner
             ->where('status', 'eaten')
             ->whereNotNull('eaten_at')
             ->where('id', '!=', $meal->id)
+            ->where('eaten_at', '<=', $at->format('Y-m-d H:i:s'))
             ->orderByDesc('eaten_at')
             ->first();
 
@@ -267,22 +268,16 @@ class Planner
         $missedAfter = (int) config('nutrition.reminders.missed_after', 90);
         $threshold = $now->subMinutes($missedAfter)->format('Y-m-d H:i:s');
 
-        $overdue = NutritionMeal::query()
+        $missed = NutritionMeal::query()
             ->where('profile_id', $profile->id)
             ->whereDate('date', $now->format('Y-m-d'))
             ->where('status', 'pending')
             ->where('window_end', '<', $threshold)
-            ->get();
+            ->update(['status' => 'missed']);
 
-        if ($overdue->isEmpty()) {
-            return;
+        if ($missed > 0) {
+            self::recalculate($profile, $now->startOfDay());
         }
-
-        foreach ($overdue as $meal) {
-            $meal->update(['status' => 'missed']);
-        }
-
-        self::recalculate($profile, $now->startOfDay());
     }
 
     /**

@@ -22,6 +22,11 @@ class HandleCallback
         $chatId = Tg::chatId($update);
         $callback = $update['callback_query'] ?? [];
         $data = (string) ($callback['data'] ?? '');
+        if ($chatId !== null && str_starts_with($data, 'diary:')) {
+            app(HandleMealDraft::class)->callback($callback, $profile, $chatId);
+
+            return;
+        }
         $callbackId = (string) ($callback['id'] ?? '');
 
         [$action, $arg] = array_pad(explode(':', $data, 2), 2, '');

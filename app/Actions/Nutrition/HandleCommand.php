@@ -7,6 +7,7 @@ use App\Models\NutritionMeal;
 use App\Models\NutritionMetric;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\Fmt;
+use App\Support\Nutrition\MealDiary;
 use App\Support\Nutrition\MealPlan;
 use App\Support\Nutrition\Planner;
 use App\Support\Nutrition\ProgramStatus;
@@ -136,6 +137,9 @@ class HandleCommand
             ->keyBy('type');
 
         $lines = ['<b>План на сегодня</b>', ''];
+        $date = $now->toDateString();
+        $diary = MealDiary::history($profile, $date, $date);
+        $plannedFacts = $diary->whereNotNull('planned_meal_id')->keyBy('planned_meal_id');
 
         foreach (MealPlan::TYPES as $type) {
             $meal = $meals[$type] ?? null;
@@ -153,7 +157,19 @@ class HandleCommand
                 $line .= ' (в '.$meal->eaten_at->format('H:i').')';
             }
 
+            $fact = $plannedFacts->get($meal->id);
+            if (filled($fact['composition'] ?? null)) {
+                $line .= ' — '.e(MealDiary::describe($fact['composition']));
+            }
+            if (($fact['photo_count'] ?? 0) > 0) {
+                $line .= ' · фото '.$fact['photo_count'];
+            }
             $lines[] = $line;
+        }
+
+        foreach ($diary->whereNull('planned_meal_id') as $fact) {
+            $lines[] = '• '.$fact['label'].' (в '.$fact['time'].') — '.e(MealDiary::describe($fact['composition']))
+                .' · фото '.$fact['photo_count'];
         }
 
         $lines[] = '';

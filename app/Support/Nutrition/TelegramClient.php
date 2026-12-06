@@ -33,14 +33,14 @@ class TelegramClient
      * @param  array<int, array<int, array<string, string>>>|null  $inlineKeyboard  ряды inline-кнопок
      * @param  int|null  $chatId  чат назначения; null → основной чат из конфига
      */
-    public function send(string $text, ?array $inlineKeyboard = null, string $kind = 'text', ?int $chatId = null): void
+    public function send(string $text, ?array $inlineKeyboard = null, string $kind = 'text', ?int $chatId = null, array $meta = []): ?int
     {
         $target = $chatId ?? $this->chatId;
 
         if (blank($target)) {
             Log::info('Nutrition TelegramClient: chat_id пуст, сообщение не отправлено.', ['kind' => $kind]);
 
-            return;
+            return null;
         }
 
         $params = [
@@ -61,7 +61,10 @@ class TelegramClient
             'kind' => $kind,
             'content' => $text,
             'telegram_message_id' => $result['message_id'] ?? null,
+            'meta' => ['chat_id' => $target] + $meta,
         ]);
+
+        return isset($result['message_id']) ? (int) $result['message_id'] : null;
     }
 
     /**

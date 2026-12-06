@@ -1,0 +1,190 @@
+<?php
+
+namespace App\Support\Nutrition;
+
+use App\Models\NutritionMeal;
+use App\Models\NutritionMealDraft;
+use App\Models\NutritionMealPhoto;
+use App\Models\NutritionMessage;
+use App\Models\NutritionProfile;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
+
+class MealDraftTarget
+{
+    private const TYPES = [
+        'breakfast' => 'завтрак[ауе]?',
+        'lunch' => 'обед[ауе]?',
+        'snack' => 'полдник[ауе]?|перекус[ауе]?',
+        'dinner' => 'ужин[ауе]?',
+    ];
+
+    public static function type(string $text): ?string
+    {
+        foreach (self::TYPES as $type => $pattern) {
+            if (preg_match('/(?<!\pL)(?:'.$pattern.')(?!\pL)/iu', $text)) {
+                return $type;
+            }
+        }
+
+        return null;
+    }
+
+    public static function addition(string $text): bool
+    {
+        return preg_match('/добав(?:ь|ься|ить|ляю)|прикреп(?:и|ить)|перенес(?:и|ти)|перенести/iu', $text) === 1;
+    }
+
+    public static function date(string $text, CarbonImmutable $reference): ?string
+    {
+        if (preg_match('/\b(\d{4}-\d{2}-\d{2})\b/u', $text, $match)) {
+            return CarbonImmutable::canBeCreatedFromFormat($match[1], 'Y-m-d') ? $match[1] : null;
+        }
+        if (preg_match('/позавчера/iu', $text)) {
+            return $reference->subDays(2)->toDateString();
+        }
+        if (preg_match('/вчера/iu', $text)) {
+            return $reference->subDay()->toDateString();
+        }
+        if (preg_match('/сегодня|сегодняшн/iu', $text)) {
+            return $reference->toDateString();
+        }
+
+        return null;
+    }
+
+    public static function fromReply(NutritionProfile $profile, int $chatId, int $messageId): ?NutritionMealDraft
+    {
+        $outgoing = NutritionMessage::query()->where('profile_id', $profile->id)
+            ->where('direction', 'out')->where('telegram_message_id', $messageId)
+            ->where('meta->chat_id', $chatId)->latest('id')->value('meta');
+        $meta = is_string($outgoing) ? json_decode($outgoing, true) : $outgoing;
+        $draftId = $meta['meal_draft_id'] ?? NutritionMealPhoto::query()->where('chat_id', $chatId)
+            ->where('message_id', $messageId)->value('draft_id');
+
+        return $draftId === null ? null : NutritionMealDraft::query()->where('profile_id', $profile->id)
+            ->where('chat_id', $chatId)->find($draftId);
+    }
+
+    public static function apply(NutritionMealDraft $draft, NutritionProfile $profile, string $text, ?NutritionMealDraft $reply = null): void
+    {
+        $reference = CarbonImmutable::createFromTimestampUTC($draft->eaten_timestamp)->setTimezone($profile->tz());
+        $date = self::date($text, $reference);
+        $type = self::type($text);
+
+        if (preg_match('/(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/', $text, $time)) {
+            $draft->eaten_timestamp = ($date === null ? $reference : CarbonImmutable::parse($date, $profile->tz()))
+                ->setTime((int) $time[1], (int) $time[2])->timestamp;
+        }
+
+        if ($type === null && $reply?->state === 'confirmed' && $reply->entry_id !== null) {
+            self::choose($draft, $profile, 'e'.$reply->entry_id);
+
+            return;
+        }
+
+        if ($type === null) {
+            if (! $draft->target_explicit) {
+                self::suggestSlot($draft, $profile, $reference);
+            }
+
+            return;
+        }
+
+        $draft->fill([
+            'target_type' => $type, 'target_date' => $date, 'target_entry_id' => null,
+            'target_planned_meal_id' => null, 'target_version' => null, 'target_explicit' => true,
+        ]);
+        if (self::addition($text)) {
+            $matches = self::recent($draft, $profile);
+            $today = $matches->where('date', $reference->toDateString());
+            $exact = $date === null ? $today : $matches;
+            if ($exact->count() === 1) {
+                $choice = $exact->first();
+                self::choose($draft, $profile, self::code($choice));
+            }
+
+            return;
+        }
+
+        $at = CarbonImmutable::parse($date ?? $reference->toDateString(), $profile->tz());
+        Planner::ensureDay($profile, $at);
+        $slot = NutritionMeal::query()->where('profile_id', $profile->id)
+            ->whereDate('date', $at->toDateString())->where('type', $type)->first();
+        if ($slot !== null) {
+            self::choose($draft, $profile, 's'.$slot->id);
+        }
+    }
+
+    public static function choose(NutritionMealDraft $draft, NutritionProfile $profile, string $choice): bool
+    {
+        if ($choice === 'new') {
+            $draft->fill([
+                'target_entry_id' => null, 'target_planned_meal_id' => null,
+                'target_version' => null, 'target_type' => 'extra', 'target_explicit' => true,
+            ]);
+
+            return true;
+        }
+
+        $id = substr($choice, 1);
+        if (! ctype_digit($id)) {
+            return false;
+        }
+
+        if ($choice[0] === 's') {
+            $slot = NutritionMeal::query()->where('profile_id', $profile->id)->find($id);
+            if ($slot === null) {
+                return false;
+            }
+            $entry = MealDiary::entries($profile)->where('planned_meal_id', $slot->id)->first();
+            $draft->fill([
+                'target_entry_id' => $entry?->id, 'target_planned_meal_id' => $slot->id,
+                'target_version' => $entry?->version, 'target_type' => $slot->type, 'target_explicit' => true,
+            ]);
+
+            return true;
+        }
+
+        $entry = $choice[0] === 'e' ? MealDiary::entries($profile)->find($id) : null;
+        if ($entry === null) {
+            return false;
+        }
+
+        $draft->fill([
+            'target_entry_id' => $entry->id, 'target_planned_meal_id' => $entry->planned_meal_id,
+            'target_version' => $entry->version, 'target_type' => $entry->type, 'target_explicit' => true,
+        ]);
+
+        return true;
+    }
+
+    public static function recent(NutritionMealDraft $draft, NutritionProfile $profile): Collection
+    {
+        $date = $draft->target_date?->toDateString();
+        $from = $date ?? $profile->now()->subDays(6)->toDateString();
+
+        return MealDiary::history($profile, $from, $date, 35)
+            ->filter(fn (array $row) => $draft->target_type === null || $draft->target_type === $row['type'])
+            ->values();
+    }
+
+    public static function code(array $row): string
+    {
+        return $row['entry_id'] !== null ? 'e'.$row['entry_id'] : 's'.$row['planned_meal_id'];
+    }
+
+    private static function suggestSlot(NutritionMealDraft $draft, NutritionProfile $profile, CarbonImmutable $at): void
+    {
+        Planner::ensureDay($profile, $at);
+        $wallTime = $at->format('Y-m-d H:i:s');
+        $slots = NutritionMeal::query()->where('profile_id', $profile->id)->whereDate('date', $at->toDateString())
+            ->whereIn('status', ['pending', 'missed'])->where('window_start', '<=', $wallTime)
+            ->where('window_end', '>=', $wallTime)->limit(2)->get();
+
+        if ($slots->count() === 1) {
+            $draft->target_planned_meal_id = $slots[0]->id;
+            $draft->target_type = $slots[0]->type;
+        }
+    }
+}

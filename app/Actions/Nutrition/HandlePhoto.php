@@ -20,6 +20,12 @@ class HandlePhoto
 {
     public function handle(array $update, NutritionProfile $profile): void
     {
+        if (config('nutrition.photo_diary')) {
+            app(CollectMealPhoto::class)->handle($update, $profile);
+
+            return;
+        }
+
         $tg = app(TelegramClient::class);
         $tg->profileId = $profile->id;
         $chatId = Tg::chatId($update);
