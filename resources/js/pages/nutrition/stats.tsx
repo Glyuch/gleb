@@ -25,6 +25,8 @@ interface RecentMeal {
     label: string;
     time: string | null;
     score: number | null;
+    composition: string;
+    photo_count: number;
     forbidden: string[];
     window_ok: boolean | null;
     interval_ok: boolean | null;
@@ -201,6 +203,12 @@ export default function Stats({ profile, weights, scores, adherence, steps, rece
                                                 </td>
                                                 <td className="py-1.5 pr-2">
                                                     {m.label}
+                                                    {m.composition && (
+                                                        <div className="text-muted-foreground mt-1 text-xs">{m.composition}</div>
+                                                    )}
+                                                    {m.photo_count > 0 && (
+                                                        <div className="text-muted-foreground text-xs">Фото {m.photo_count}</div>
+                                                    )}
                                                     {m.forbidden.length > 0 && (
                                                         <span className="text-destructive ml-1" title={m.forbidden.join(', ')}>
                                                             ⚠

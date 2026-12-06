@@ -2,6 +2,7 @@
 
 use App\Actions\Nutrition\HandleCommand;
 use App\Models\NutritionMeal;
+use App\Models\NutritionMealEntry;
 use App\Models\NutritionMessage;
 use App\Models\NutritionMetric;
 use App\Support\Nutrition\NutritionStats;
@@ -88,4 +89,26 @@ it('includes a signed stats link in the /stats bot reply', function () {
     $out = NutritionMessage::query()->where('direction', 'out')->orderByDesc('id')->value('content');
 
     expect($out)->toContain('/nutrition/s/'.$profile->id);
+});
+
+it('shows confirmed diary composition and counts the linked slot only once', function () {
+    $profile = nutritionProfile();
+    $now = $profile->now();
+    $slot = NutritionMeal::query()->create([
+        'profile_id' => $profile->id, 'date' => $now->toDateString(), 'type' => 'lunch',
+        'status' => 'eaten', 'eaten_at' => $now, 'photo_file_id' => 'legacy-photo', 'score' => 6,
+    ]);
+    NutritionMealEntry::query()->create([
+        'profile_id' => $profile->id, 'planned_meal_id' => $slot->id, 'meal_date' => $now->toDateString(),
+        'type' => 'lunch', 'eaten_timestamp' => $now->timestamp, 'score' => 8,
+        'composition' => [['name' => 'Овощи', 'portion' => '200 г']],
+    ]);
+
+    $this->get(URL::signedRoute('nutrition.stats', ['profile' => $profile->id]))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->has('recentMeals', 1)
+            ->where('recentMeals.0.composition', 'Овощи (200 г)')
+            ->where('recentMeals.0.photo_count', 1)
+            ->where('scores.0.count', 1)
+            ->where('scores.0.avg', 8));
 });

@@ -39,15 +39,16 @@ class HandleQuestion
             return;
         }
 
-        $intent = MealIntent::classify($profile, $text, $now);
+        $intent = MealIntent::classify($profile, $text, $now, $chatId);
 
         // ИИ недоступен/невалидный JSON → фолбэк: обычный ответ на вопрос.
         if ($intent === null) {
             $answer = OpenAI::text(
-                PromptBuilder::dayContext($profile, $now)."\n\nВопрос клиента: ".$text,
+                PromptBuilder::dayContext($profile, $now, $chatId)."\n\nВопрос клиента: ".$text,
                 (string) config('nutrition.models.chat'),
                 800,
                 $profile,
+                instructions: $chatId !== null && $chatId < 0 ? PromptBuilder::system($profile, includePrivateProfile: false) : null,
             );
 
             $tg->send(Address::ensure($profile, $answer ?? 'Не смог сейчас ответить, попробуй ещё раз чуть позже 🙏'), chatId: $chatId);

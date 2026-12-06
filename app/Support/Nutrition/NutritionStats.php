@@ -20,7 +20,7 @@ class NutritionStats
      *   adherence: list<array{date: string, eaten: int, missed: int, skipped: int}>,
      *   steps: list<array{date: string, value: int, target: int}>,
      *   water: list<array{date: string, value: float}>,
-     *   recentMeals: list<array{date: string, type: string, label: string, time: ?string, score: ?int, forbidden: list<string>, window_ok: ?bool, interval_ok: ?bool}>,
+     *   recentMeals: list<array{date: string, type: string, label: string, time: ?string, score: ?int, forbidden: list<string>, window_ok: ?bool, interval_ok: ?bool, composition: string, photo_count: int}>,
      * }
      */
     public static function for(NutritionProfile $profile): array
@@ -47,9 +47,9 @@ class NutritionStats
             ->whereDate('date', '>=', $from30)
             ->get();
 
-        $scores = $meals30
-            ->filter(fn (NutritionMeal $m) => $m->score !== null)
-            ->groupBy(fn (NutritionMeal $m) => $m->date->format('Y-m-d'))
+        $scores = MealDiary::history($profile, $from30)
+            ->whereNotNull('score')
+            ->groupBy('date')
             ->map(fn ($group, $date) => [
                 'date' => $date,
                 'avg' => round((float) $group->avg('score'), 1),
@@ -98,28 +98,18 @@ class NutritionStats
             ->values()
             ->all();
 
-        $recentMeals = NutritionMeal::query()
-            ->where('profile_id', $profile->id)
-            ->where('status', 'eaten')
-            ->orderByDesc('eaten_at')
-            ->limit(20)
-            ->get()
-            ->map(function (NutritionMeal $m) {
-                $rating = $m->rating ?? [];
-
-                return [
-                    'date' => $m->date->format('Y-m-d'),
-                    'type' => $m->type,
-                    'label' => MealPlan::LABELS[$m->type] ?? $m->type,
-                    'time' => $m->eaten_at?->format('H:i'),
-                    'score' => $m->score,
-                    'forbidden' => array_values($rating['forbidden'] ?? []),
-                    'window_ok' => $rating['window_ok'] ?? null,
-                    'interval_ok' => $rating['interval_ok'] ?? null,
-                ];
-            })
-            ->values()
-            ->all();
+        $recentMeals = MealDiary::history($profile, limit: 20)->map(fn (array $meal) => [
+            'date' => $meal['date'],
+            'type' => $meal['type'],
+            'label' => $meal['label'],
+            'time' => $meal['time'],
+            'score' => $meal['score'],
+            'forbidden' => array_values($meal['rating']['forbidden'] ?? []),
+            'window_ok' => $meal['rating']['window_ok'] ?? null,
+            'interval_ok' => $meal['rating']['interval_ok'] ?? null,
+            'composition' => MealDiary::describe($meal['composition']),
+            'photo_count' => $meal['photo_count'],
+        ])->all();
 
         return [
             'profile' => [

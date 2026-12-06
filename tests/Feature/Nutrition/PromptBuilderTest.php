@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\NutritionMeal;
+use App\Models\NutritionMessage;
 use App\Models\NutritionMetric;
 use App\Support\Nutrition\PromptBuilder;
 use Carbon\CarbonImmutable;
@@ -123,4 +124,17 @@ it('isolates day context data between profiles', function () {
     $context = PromptBuilder::dayContext($this->profile, $date);
 
     expect($context)->not->toContain('99.9');
+});
+
+it('keeps private profile details and messages out of group model context', function () {
+    $profile = nutritionProfile(['telegram_user_id' => 909090, 'ai_profile' => 'Приватная анкета']);
+    foreach ([[123, 'Ответ в личке'], [-100500, 'Реплика в группе']] as [$chat, $text]) {
+        NutritionMessage::query()->create([
+            'profile_id' => $profile->id, 'direction' => 'in', 'kind' => 'text',
+            'content' => $text, 'meta' => ['chat_id' => $chat],
+        ]);
+    }
+
+    expect(PromptBuilder::system($profile, includePrivateProfile: false))->not->toContain('Приватная анкета')
+        ->and(PromptBuilder::dayContext($profile, $profile->now(), -100500))->toContain('Реплика в группе')->not->toContain('Ответ в личке');
 });

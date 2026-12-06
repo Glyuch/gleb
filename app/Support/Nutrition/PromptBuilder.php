@@ -39,7 +39,7 @@ class PromptBuilder
      * клиента теперь приходит из БД) + персональный ai_profile переданного профиля.
      * Нечитаемые файлы пропускаются молча.
      */
-    public static function system(?NutritionProfile $profile = null): string
+    public static function system(?NutritionProfile $profile = null, bool $includePrivateProfile = true): string
     {
         $parts = [self::persona($profile)];
 
@@ -59,7 +59,7 @@ class PromptBuilder
             $parts[] = trim($content);
         }
 
-        if ($profile !== null && filled($profile->ai_profile)) {
+        if ($includePrivateProfile && $profile !== null && filled($profile->ai_profile)) {
             $parts[] = "# Профиль клиента\n".trim((string) $profile->ai_profile);
         }
 
@@ -70,7 +70,7 @@ class PromptBuilder
      * Текстовый контекст дня для промптов чата/саммари: фаза и день программы,
      * настройки, приёмы за дату, метрики за 7 дней и последние 30 сообщений.
      */
-    public static function dayContext(NutritionProfile $profile, CarbonImmutable $date): string
+    public static function dayContext(NutritionProfile $profile, CarbonImmutable $date, ?int $chatId = null): string
     {
         $lines = [];
 
@@ -109,6 +109,9 @@ class PromptBuilder
             ->get()
             ->keyBy('type');
 
+        $facts = MealDiary::history($profile, $date->toDateString(), $date->toDateString());
+        $bySlot = $facts->whereNotNull('planned_meal_id')->keyBy('planned_meal_id');
+
         foreach (MealPlan::TYPES as $type) {
             $label = MealPlan::LABELS[$type];
             $meal = $meals[$type] ?? null;
@@ -135,7 +138,10 @@ class PromptBuilder
                     $details[] = 'балл '.$meal->score.'/10';
                 }
                 $line .= ' ('.implode(', ', $details).')';
-                if (filled($meal->ai_feedback)) {
+                $fact = $bySlot->get($meal->id);
+                if (filled($fact['composition'] ?? null)) {
+                    $line .= '. Подтверждённый состав: '.MealDiary::describe($fact['composition']);
+                } elseif (filled($meal->ai_feedback)) {
                     $line .= '. Фидбек: '.$meal->ai_feedback;
                 }
 
@@ -164,6 +170,10 @@ class PromptBuilder
             $lines[] = $line.'.';
         }
 
+        foreach ($facts->whereNull('planned_meal_id') as $fact) {
+            $lines[] = '— Приём вне плана в '.$fact['time'].'. Подтверждённый состав: '.MealDiary::describe($fact['composition']).'.';
+        }
+
         // Метрики за последние 7 дней.
         $lines[] = '';
         $lines[] = 'Метрики за последние 7 дней:';
@@ -189,6 +199,7 @@ class PromptBuilder
         $lines[] = 'Последние сообщения:';
         $messages = NutritionMessage::query()
             ->where('profile_id', $profile->id)
+            ->when($chatId !== null && $chatId < 0, fn ($query) => $query->where('meta->chat_id', $chatId))
             ->orderByDesc('id')
             ->limit(30)
             ->get()
@@ -219,18 +230,13 @@ class PromptBuilder
      */
     public static function ratingsDigest(NutritionProfile $profile, string $fromDate, string $toDate, string $prefix = ''): string
     {
-        $meals = NutritionMeal::query()
-            ->where('profile_id', $profile->id)
-            ->where('status', 'eaten')
-            ->whereDate('date', '>=', $fromDate)
-            ->whereDate('date', '<=', $toDate)
-            ->get();
+        $meals = MealDiary::history($profile, $fromDate, $toDate);
 
         $scores = $meals->pluck('score')->filter(fn ($s) => $s !== null)->values();
 
         $forbidden = [];
         foreach ($meals as $meal) {
-            $rating = $meal->rating;
+            $rating = $meal['rating'];
             if (is_array($rating) && is_array($rating['forbidden'] ?? null)) {
                 foreach ($rating['forbidden'] as $item) {
                     $str = trim((string) $item);

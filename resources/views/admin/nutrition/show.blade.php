@@ -76,16 +76,33 @@
 
       <div class="card">
         <h3>Приёмы (14 дней)</h3>
-        @if ($recentMeals->isNotEmpty())
+        @if ($recentMeals->isNotEmpty() || $diaryMeals->isNotEmpty())
+          @php($diaryBySlot = $diaryMeals->whereNotNull('planned_meal_id')->keyBy('planned_meal_id'))
           <table class="meals">
-            <thead><tr><th>Дата</th><th>Приём</th><th>Статус</th><th class="num">Балл</th></tr></thead>
+            <thead><tr><th>Дата</th><th>Приём</th><th>Статус</th><th>Состав</th><th class="num">Балл</th></tr></thead>
             <tbody>
               @foreach ($recentMeals as $m)
+                @php($fact = $diaryBySlot->get($m->id))
                 <tr>
                   <td>{{ $m->date->format('d.m') }}</td>
                   <td>{{ ['breakfast'=>'Завтрак','lunch'=>'Обед','snack'=>'Перекус','dinner'=>'Ужин'][$m->type] ?? $m->type }}</td>
                   <td>{{ ['eaten'=>'съеден','skipped'=>'пропущен','missed'=>'пропущен','pending'=>'ожидание'][$m->status] ?? $m->status }}</td>
-                  <td class="num">{{ $m->score !== null ? $m->score : '—' }}</td>
+                  <td>
+                    {{ \App\Support\Nutrition\MealDiary::describe($fact['composition'] ?? []) ?: '—' }}
+                    @if (($fact['photo_count'] ?? 0) > 0)<div class="meta">Фото {{ $fact['photo_count'] }}</div>@endif
+                  </td>
+                  <td class="num">{{ $fact === null ? ($m->score ?? '—') : ($fact['score'] ?? '—') }}</td>
+                </tr>
+              @endforeach
+              @foreach ($diaryMeals->whereNull('planned_meal_id') as $fact)
+                <tr>
+                  <td>{{ \Carbon\CarbonImmutable::parse($fact['date'])->format('d.m') }}</td>
+                  <td>{{ $fact['label'] }} · {{ $fact['time'] }}</td>
+                  <td>съеден</td>
+                  <td>{{ \App\Support\Nutrition\MealDiary::describe($fact['composition']) }}
+                    @if ($fact['photo_count'] > 0)<div class="meta">Фото {{ $fact['photo_count'] }}</div>@endif
+                  </td>
+                  <td class="num">{{ $fact['score'] ?? '—' }}</td>
                 </tr>
               @endforeach
             </tbody>

@@ -7,6 +7,7 @@ use App\Models\NutritionMetric;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\Address;
 use App\Support\Nutrition\Fmt;
+use App\Support\Nutrition\MealDiary;
 use App\Support\Nutrition\OpenAI;
 use App\Support\Nutrition\PromptBuilder;
 use App\Support\Nutrition\TelegramClient;
@@ -30,6 +31,7 @@ class RunCheckup
     public function handle(NutritionProfile $profile, bool $onDemand = false, ?int $chatId = null): void
     {
         $now = $profile->now();
+        $chatId ??= $profile->main_chat_id;
         $tg = app(TelegramClient::class);
         $tg->profileId = $profile->id;
 
@@ -44,6 +46,7 @@ class RunCheckup
             (string) config('nutrition.models.checkup'),
             1000,
             $profile,
+            instructions: $chatId !== null && $chatId < 0 ? PromptBuilder::system($profile, includePrivateProfile: false) : null,
         );
 
         if ($raw === null) {
@@ -121,14 +124,18 @@ class RunCheckup
             ->groupBy(fn ($m) => $m->date->format('Y-m-d'));
 
         $lines[] = '';
+        $facts = MealDiary::history($profile, $fromStr, $toStr)->groupBy('date');
+        $dates = $meals->keys()->merge($facts->keys())->unique()->sort();
         $lines[] = 'Приёмы по дням (съедено/пропущено):';
-        if ($meals->isEmpty()) {
+        if ($dates->isEmpty()) {
             $lines[] = '— нет данных.';
-        } else {
-            foreach ($meals->sortKeys() as $day => $group) {
-                $eaten = $group->where('status', 'eaten')->count();
-                $missed = $group->whereIn('status', ['missed', 'skipped'])->count();
-                $lines[] = '— '.CarbonImmutable::parse($day)->format('d.m').': съедено '.$eaten.', пропущено '.$missed.'.';
+        }
+        foreach ($dates as $day) {
+            $eaten = $facts->get($day, collect());
+            $missed = $meals->get($day, collect())->whereIn('status', ['missed', 'skipped'])->count();
+            $lines[] = '— '.CarbonImmutable::parse($day)->format('d.m').': съедено '.$eaten->count().', пропущено '.$missed.'.';
+            foreach ($eaten->filter(fn (array $fact) => $fact['composition'] !== []) as $fact) {
+                $lines[] = $fact['label'].' ('.$fact['time'].'): '.MealDiary::describe($fact['composition']).'.';
             }
         }
 

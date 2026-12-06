@@ -64,7 +64,7 @@ class MealIntent
     /**
      * @return array{intent: string, reports: array<int, array{meal: ?string, time: ?string, food: string, score: ?int, composition_ok: ?bool, forbidden: array<int, string>, comment: ?string}>, reply: string, target: ?string, resend_photo: bool}|null
      */
-    public static function classify(NutritionProfile $profile, string $text, CarbonImmutable $now): ?array
+    public static function classify(NutritionProfile $profile, string $text, CarbonImmutable $now, ?int $chatId = null): ?array
     {
         // Гейт correct_meal: активен только при наличии разобранного приёма сегодня.
         $hasEvaluated = NutritionMeal::query()
@@ -79,7 +79,7 @@ class MealIntent
             $instruction .= "\n\n".self::CORRECT_MEAL_HINT."\n\n".self::CANCEL_MEAL_HINT;
         }
 
-        $prompt = PromptBuilder::dayContext($profile, $now)."\n\n".$instruction
+        $prompt = PromptBuilder::dayContext($profile, $now, $chatId)."\n\n".$instruction
             ."\n\nВ поле reply начни с обращения к клиенту по имени ".$profile->displayName().' (звательно, по-русски естественно).'
             ."\n\nСообщение клиента: ".$text;
 
@@ -88,6 +88,7 @@ class MealIntent
             (string) config('nutrition.models.fast'),
             500,
             $profile,
+            instructions: $chatId !== null && $chatId < 0 ? PromptBuilder::system($profile, includePrivateProfile: false) : null,
         );
 
         if ($raw === null) {

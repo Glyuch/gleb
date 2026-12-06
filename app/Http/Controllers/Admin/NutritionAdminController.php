@@ -7,6 +7,7 @@ use App\Models\NutritionInvite;
 use App\Models\NutritionMeal;
 use App\Models\NutritionMetric;
 use App\Models\NutritionProfile;
+use App\Support\Nutrition\MealDiary;
 use App\Support\Nutrition\ProgramStatus;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -49,6 +50,7 @@ class NutritionAdminController extends Controller
             'avgScore' => $this->avgScores7d($profile->id)[$profile->id] ?? null,
             'weightDelta' => $this->weightDeltas30d($profile->id)[$profile->id] ?? null,
             'recentMeals' => $this->recentMeals($profile),
+            'diaryMeals' => MealDiary::history($profile, $profile->now()->subDays(13)->toDateString()),
             'weightSeries' => $this->weightSeries($profile),
             'settings' => array_merge(NutritionProfile::DEFAULT_SETTINGS, $profile->settings ?? []),
         ]);

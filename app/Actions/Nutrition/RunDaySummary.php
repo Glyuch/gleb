@@ -7,6 +7,7 @@ use App\Models\NutritionMetric;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\Address;
 use App\Support\Nutrition\Fmt;
+use App\Support\Nutrition\MealDiary;
 use App\Support\Nutrition\OpenAI;
 use App\Support\Nutrition\PromptBuilder;
 use App\Support\Nutrition\TelegramClient;
@@ -27,12 +28,13 @@ class RunDaySummary
     public function handle(NutritionProfile $profile, ?CarbonImmutable $now = null, ?int $chatId = null): void
     {
         $now ??= $profile->now();
+        $chatId ??= $profile->main_chat_id;
         $tg = app(TelegramClient::class);
         $tg->profileId = $profile->id;
 
         $d = $now->format('Y-m-d');
 
-        $prompt = PromptBuilder::dayContext($profile, $now)."\n\n"
+        $prompt = PromptBuilder::dayContext($profile, $now, $chatId)."\n\n"
             .PromptBuilder::ratingsDigest($profile, $d, $d)."\n\n"
             .'Подведи итог дня для клиента '.$profile->displayName().': '.self::INSTRUCTION;
 
@@ -41,6 +43,7 @@ class RunDaySummary
             (string) config('nutrition.models.chat'),
             600,
             $profile,
+            instructions: $chatId !== null && $chatId < 0 ? PromptBuilder::system($profile, includePrivateProfile: false) : null,
         );
 
         $tg->send(Address::ensure($profile, $text ?? $this->fallback($profile, $now)), null, 'summary', $chatId);
@@ -53,7 +56,9 @@ class RunDaySummary
             ->whereDate('date', $now->format('Y-m-d'))
             ->get();
 
-        $eaten = $meals->where('status', 'eaten')->count();
+        $onPlan = $meals->where('status', 'eaten')->count();
+        $date = $now->toDateString();
+        $extras = MealDiary::history($profile, $date, $date)->whereNull('planned_meal_id')->count();
         $missed = $meals->whereIn('status', ['missed', 'skipped'])->count();
 
         $steps = NutritionMetric::query()
@@ -73,7 +78,7 @@ class RunDaySummary
 
         return implode("\n", [
             'Итог дня 🙌🏼',
-            'Съедено по плану: '.$eaten.'/4, пропущено: '.$missed.'.',
+            'Съедено по плану: '.$onPlan.'/4, пропущено: '.$missed.($extras > 0 ? ', вне плана: '.$extras : '').'.',
             'Шаги: '.$stepsStr.' / цель '.$profile->setting('steps_target').'.',
             'Вода: '.$waterStr.' л.',
             'Завтра держим ритм и не забываем про воду 👌🏻',
