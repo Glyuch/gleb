@@ -75,7 +75,7 @@ class ProcessNutritionUpdate implements ShouldQueue
             $tg = app(TelegramClient::class);
             $tg->profileId = $profile->id;
 
-            if ($profile->status === 'onboarding' && $this->isGroup()) {
+            if ($profile->status === 'onboarding' && $this->isGroup() && $chatId !== $profile->main_chat_id) {
                 $callbackId = $this->update['callback_query']['id'] ?? null;
                 if (is_string($callbackId)) {
                     $tg->answerCallback($callbackId);
@@ -302,9 +302,8 @@ class ProcessNutritionUpdate implements ShouldQueue
             return;
         }
 
-        // Профиль на онбординге: весь свободный текст ведёт анкету, мимо обычной
-        // маршрутизации (MealIntent/вопросы/числа). Фото и команды — особый разбор.
-        if ($profile->status === 'onboarding') {
+        // Анкета идёт в личке. Основная группа уже доступна для обычных сообщений.
+        if ($profile->status === 'onboarding' && ! $this->isGroup()) {
             $this->routeOnboarding($profile);
 
             return;

@@ -190,7 +190,7 @@ it('replies the checkup into the source group chat on /checkup', function () {
     });
 });
 
-it('keeps onboarding in direct messages even when the main chat is shared', function () {
+it('answers in the main group while keeping questionnaire answers in direct messages', function () {
     $profile = nutritionProfile([
         'telegram_user_id' => 777,
         'main_chat_id' => -100500,
@@ -200,12 +200,13 @@ it('keeps onboarding in direct messages even when the main chat is shared', func
     (new ProcessNutritionUpdate(['message' => [
         'from' => ['id' => 777],
         'chat' => ['id' => -100500, 'type' => 'group'],
-        'text' => 'Обычная реплика в общем чате.',
+        'text' => 'Какой ужин подойдёт сегодня?',
     ]]))->handle();
 
     expect($profile->fresh()->waiting('onboarding_answers'))->toBeNull()
-        ->and(NutritionMessage::query()->where('direction', 'in')->count())->toBe(0);
-    Http::assertNothingSent();
+        ->and(NutritionMessage::query()->where('direction', 'in')->count())->toBe(1);
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/sendMessage')
+        && $request['chat_id'] === -100500);
 
     (new ProcessNutritionUpdate(['message' => [
         'from' => ['id' => 777],
@@ -237,4 +238,26 @@ it('keeps the two group members separate and handles direct messages on the same
         ->filter(fn (array $pair) => str_contains($pair[0]->url(), '/sendMessage'))
         ->map(fn (array $pair) => $pair[0]['chat_id'])->values()->all();
     expect($chats)->toBe([-100500, -100500, 888]);
+});
+
+it('keeps questionnaire completion and program start out of the group while onboarding', function () {
+    $profile = nutritionProfile([
+        'telegram_user_id' => 777,
+        'main_chat_id' => -100500,
+        'status' => 'onboarding',
+        'program_started_on' => null,
+    ]);
+
+    foreach (['onboard:skip', 'program:start'] as $action) {
+        (new ProcessNutritionUpdate(['callback_query' => [
+            'id' => $action,
+            'from' => ['id' => 777],
+            'data' => $action,
+            'message' => ['chat' => ['id' => -100500, 'type' => 'group']],
+        ]]))->handle();
+    }
+
+    expect($profile->refresh()->status)->toBe('onboarding')
+        ->and($profile->program_started_on)->toBeNull();
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'api.openai.com'));
 });

@@ -266,6 +266,12 @@ class HandleCallback
      */
     private function programStart(TelegramClient $tg, NutritionProfile $profile, ?int $chatId = null): void
     {
+        if ($profile->status === 'onboarding') {
+            $tg->send('Чтобы запустить программу, закончи анкету в личке с ботом.', chatId: $chatId);
+
+            return;
+        }
+
         if ($profile->program_started_on !== null) {
             $tg->send('Программа уже идёт (день '.ProgramStatus::day($profile).') 👌🏻', chatId: $chatId);
 
@@ -317,7 +323,7 @@ class HandleCallback
      */
     private function onboard(TelegramClient $tg, NutritionProfile $profile, string $arg, ?int $chatId = null): void
     {
-        if ($arg === 'skip') {
+        if ($arg === 'skip' && ($chatId ?? 0) > 0) {
             app(Onboarding::class)->skip($profile, $chatId);
         }
     }

@@ -75,7 +75,9 @@ class HandleCommand
 
         $keyboard = null;
 
-        if ($profile->program_started_on === null) {
+        if ($profile->status === 'onboarding') {
+            $lines[] = 'Для запуска программы и напоминаний отправь /start боту в личке и пройди анкету.';
+        } elseif ($profile->program_started_on === null) {
             $lines[] = '📍 Программа ещё не запущена.';
             $keyboard = [[['text' => '🚀 Начать программу 10 недель', 'callback_data' => 'program:start']]];
         } elseif ($profile->phase === 'maintenance') {
