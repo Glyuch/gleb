@@ -71,7 +71,8 @@ it('tolerates null score and rating in recent meals', function () {
         ->and($data['recentMeals'][0]['window_ok'])->toBeNull();
 });
 
-it('includes a signed stats link in the /stats bot reply', function () {
+it('includes an HTTPS signed stats link in the production /stats bot reply', function () {
+    app()->instance('env', 'production');
     config([
         'nutrition.chat_id' => 123,
         'nutrition.bot_token' => 'test-token',
@@ -88,7 +89,8 @@ it('includes a signed stats link in the /stats bot reply', function () {
 
     $out = NutritionMessage::query()->where('direction', 'out')->orderByDesc('id')->value('content');
 
-    expect($out)->toContain('/nutrition/s/'.$profile->id);
+    expect($out)->toContain('https://')->toContain('/nutrition/s/'.$profile->id)->toContain('signature=');
+    expect(str_starts_with(URL::to('/'), 'http://'))->toBeTrue();
 });
 
 it('shows confirmed diary composition and counts the linked slot only once', function () {

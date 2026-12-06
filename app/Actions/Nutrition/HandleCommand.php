@@ -230,7 +230,11 @@ class HandleCommand
             : 'Среднее: '.Fmt::num((float) $water->avg('value')).' л';
 
         $lines[] = '';
-        $lines[] = 'Подробные графики: '.URL::signedRoute('nutrition.stats', ['profile' => $profile->id]);
+        $urls = clone URL::getFacadeRoot();
+        if (app()->isProduction()) {
+            $urls->forceHttps();
+        }
+        $lines[] = 'Дневник и графики: '.$urls->signedRoute('nutrition.stats', ['profile' => $profile->id]);
 
         $tg->send(implode("\n", $lines), chatId: $chatId);
     }
