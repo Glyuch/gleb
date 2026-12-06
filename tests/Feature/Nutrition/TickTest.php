@@ -330,7 +330,7 @@ it('runs the Sunday checkup at 20:05 and stores pending adjustments', function (
     expect($checkup)->not->toBeNull()
         ->and($checkup->content)->toContain('Глеб, разбор недели');
     Http::assertSent(fn ($request) => str_contains($request->url(), 'api.openai.com')
-        && $request['model'] === 'gpt-5.4');
+        && $request['model'] === 'gpt-6.2-sol');
 });
 
 it('routes each active profile reminders and topics to its own chat', function () {

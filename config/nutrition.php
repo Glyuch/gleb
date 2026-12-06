@@ -13,7 +13,7 @@ return [
         'vision' => 'gpt-5.4-mini',
         'fast' => 'gpt-5.4-mini',
         'chat' => 'gpt-5.4-mini',
-        'checkup' => 'gpt-5.4',
+        'checkup' => 'gpt-6.2-sol',
     ],
     'reminders' => [
         // Пре-напоминание: за сколько минут до окна.
