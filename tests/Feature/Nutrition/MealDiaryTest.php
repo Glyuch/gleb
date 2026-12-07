@@ -437,6 +437,18 @@ it('routes a text addition separately from extraction and evaluates only the con
     ]);
     $entry = $makeBreakfast($profile);
     $otherEntry = $makeBreakfast($other);
+    $otherMeal = NutritionMealEntry::query()->create([
+        'profile_id' => $profile->id, 'meal_date' => $at->toDateString(), 'type' => 'lunch',
+        'eaten_timestamp' => $at->timestamp, 'composition' => [['name' => 'Салат']],
+    ]);
+    $otherDraft = NutritionMealDraft::query()->create([
+        'profile_id' => $profile->id, 'chat_id' => -100500, 'eaten_timestamp' => $at->timestamp,
+        'collect_until' => $at->timestamp, 'state' => 'confirmed', 'entry_id' => $otherMeal->id,
+    ]);
+    $otherDraft->photos()->create([
+        'entry_id' => $otherMeal->id, 'chat_id' => -100500, 'message_id' => 6449,
+        'file_id' => 'lunch-photo', 'sent_timestamp' => $at->timestamp,
+    ]);
     Queue::fake();
     Http::preventStrayRequests();
     Http::fake([
@@ -457,8 +469,8 @@ it('routes a text addition separately from extraction and evaluates only the con
         },
     ]);
 
-    diaryText(101, -100500, 'Добавь в завтрак печенье и пол груши', messageId: 6450);
-    $draft = NutritionMealDraft::query()->sole();
+    diaryText(101, -100500, 'Добавь в завтрак печенье и пол груши', reply: 6449, messageId: 6450);
+    $draft = NutritionMealDraft::query()->where('text_message_id', 6450)->sole();
     expect($draft->target_entry_id)->toBe($entry->id)
         ->and($draft->source_photo_id)->toBeNull()
         ->and(array_column($entry->refresh()->composition, 'name'))->toBe(['Творог'])
@@ -474,7 +486,8 @@ it('routes a text addition separately from extraction and evaluates only the con
     $entry->refresh();
     expect(array_column($entry->composition, 'name'))->toBe(['Творог', 'Печенье', 'Груша'])
         ->and($entry->eaten_timestamp)->toBe($at->timestamp)
-        ->and($otherEntry->refresh()->composition)->toBe([['name' => 'Творог', 'portion' => '120 г']]);
+        ->and($otherEntry->refresh()->composition)->toBe([['name' => 'Творог', 'portion' => '120 г']])
+        ->and($otherMeal->refresh()->composition)->toBe([['name' => 'Салат']]);
     Queue::assertPushed(EvaluateNutritionMealEntry::class, 1);
     app()->call([(new EvaluateNutritionMealEntry($draft->id, $entry->version)), 'handle']);
     expect($entry->refresh()->score)->toBe(8);

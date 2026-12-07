@@ -44,6 +44,12 @@ class HandleQuestion
 
         if (config('nutrition.photo_diary') && $chatId !== null) {
             $intent = app(HandleMealDraft::class)->routeText($update['message'] ?? [], $profile, $chatId, app(DiaryTextComposition::class));
+            $date = MealDraftTarget::date($text, $now);
+            if ($date !== null && $date !== $now->toDateString() && in_array($intent, ['correct_meal', 'cancel_meal', 'replace_photo'], true)) {
+                $tg->send('Для правки за другой день открой нужную запись в истории.', chatId: $chatId);
+
+                return;
+            }
             match ($intent) {
                 'handled' => null,
                 'correct_meal' => $this->correctMeal($tg, $profile, $text, $now, $chatId, MealDraftTarget::type($text)),

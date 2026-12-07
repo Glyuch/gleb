@@ -191,11 +191,11 @@ class HandleMealDraft
     {
         $items = $report['items'];
         $type = $report['meal'];
-        $date = $report['date'] ?? $reference->toDateString();
-        $isReplyToDraft = $reply !== null && $draft?->id === $reply->id;
-        $matchesOpenDraft = $reply === null && $draft !== null
-            && ($type === null || $draft->target_type === $type) && $report['date'] === null;
-        if ($draft !== null && ($isReplyToDraft || $matchesOpenDraft)) {
+        $explicitDate = $report['date'] ?? MealDraftTarget::date((string) ($message['text'] ?? ''), $reference);
+        $date = $explicitDate ?? $reference->toDateString();
+        $matchesOpenDraft = $draft !== null && ($type === null || $draft->target_type === $type)
+            && ($explicitDate === null || $this->messageTime(['date' => $draft->eaten_timestamp], $profile)->toDateString() === $explicitDate);
+        if ($matchesOpenDraft) {
             $updated = $this->change($draft, fn (NutritionMealDraft $current) => $current->fill([
                 'proposed_items' => MealDiary::merge($current->proposed_items ?? [], $items),
                 'editing' => false,
@@ -208,10 +208,10 @@ class HandleMealDraft
         }
 
         $entries = MealDiary::entries($profile)->whereDate('meal_date', $date);
-        if ($reply?->state === 'confirmed' && $reply->entry_id !== null) {
-            $entries = MealDiary::entries($profile)->whereKey($reply->entry_id);
-        } elseif ($type !== null) {
+        if ($type !== null) {
             $entries->where('type', $type);
+        } elseif ($reply?->state === 'confirmed' && $reply->entry_id !== null) {
+            $entries = $explicitDate === null ? MealDiary::entries($profile)->whereKey($reply->entry_id) : $entries->whereKey($reply->entry_id);
         } else {
             $recent = $this->drafts($profile, $chatId)->where('state', 'confirmed')
                 ->where('updated_at', '>=', now()->subMinutes(30))->select('entry_id');
