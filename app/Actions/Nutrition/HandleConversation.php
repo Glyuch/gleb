@@ -7,6 +7,7 @@ use App\Models\NutritionMealDraft;
 use App\Models\NutritionMessage;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\DiaryIntent;
+use App\Support\Nutrition\MealDiary;
 use App\Support\Nutrition\MealDraftTarget;
 use App\Support\Nutrition\OpenAI;
 use App\Support\Nutrition\TelegramClient;
@@ -17,7 +18,7 @@ use Illuminate\Support\Facades\DB;
 
 class HandleConversation
 {
-    private const START = '/^(?:просто\s+)?(?:(?:давай(?:те)?\s+)?(?:поболтаем|поговорим)|хочу\s+(?:поболтать|поговорить))[\s.!🙂😊:)]*$/iuD';
+    private const START = '/^(?:нутрия[,!]\s*)?(?:просто\s+)?(?:(?:давай(?:те)?\s+)?(?:поболтаем|поговорим)|хочу\s+(?:поболтать|поговорить))(?:\s+((?:о|об|про|насч[её]т)\s+[^\n]+))?[\s.!🙂😊:)]*$/iuD';
 
     private const END = '/^(?:верн[её]мся\s+к\s+дневнику|законч(?:или|им|ить)\s+(?:разговор|беседу|чат)|закончили(?=$|[\s,.!]))(?:$|[\s,.!])/iu';
 
@@ -61,7 +62,7 @@ class HandleConversation
             return true;
         }
 
-        if (preg_match('/^\/chat(?:@\w+)?(?:\s+([\s\S]+))?$/iuD', $text, $match) === 1 || preg_match(self::START, $text) === 1) {
+        if (preg_match('/^\/chat(?:@\w+)?(?:\s+([\s\S]+))?$/iuD', $text, $match) === 1 || preg_match(self::START, $text, $match) === 1) {
             $this->start($profile, $incoming, $message, trim($match[1] ?? ''));
 
             return true;
@@ -276,6 +277,7 @@ class HandleConversation
         if (NutritionConversation::query()->whereKey($conversation->id)->whereNull('ended_at')->update(['ended_at' => now()]) === 1) {
             $conversation->refresh();
             $this->send($conversation, 'Разговор завершён. Можно присылать фото еды.', 'conversation_end', buttons: []);
+            app(HandlePersonalNotes::class)->afterConversation($conversation);
         }
     }
 
@@ -295,13 +297,46 @@ class HandleConversation
     {
         return json_encode([
             'conversation' => $this->context($conversation, $incoming),
+            'personal_notes' => app(HandlePersonalNotes::class)->context($conversation),
+            'diary' => $this->diaryContext($conversation, $text),
             'message' => $text,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
+    private function diaryContext(NutritionConversation $conversation, string $text): array
+    {
+        if (preg_match('/(?:дневник[аеуы]?|что\s+(?:я\s+)?(?:ел[аи]?|съел[аи]?|поел[аи]?)|что\s+было\s+на)(?!\pL)/iu', $text) !== 1) {
+            return [];
+        }
+        $profile = NutritionProfile::query()->find($conversation->profile_id);
+        if ($profile === null) {
+            return [];
+        }
+        $now = $profile->now();
+        $date = MealDraftTarget::date($text, $now) ?? $now->toDateString();
+        $facts = MealDiary::history($profile, $date, $date);
+
+        if ($conversation->chat_id < 0) {
+            $entries = NutritionMealDraft::query()->where('profile_id', $profile->id)->where('chat_id', $conversation->chat_id)
+                ->where('state', 'confirmed')->whereNotNull('entry_id')->pluck('entry_id')->all();
+            $facts = $facts->whereInStrict('entry_id', $entries);
+        }
+
+        return $facts->map(fn (array $fact) => [
+            'meal' => $fact['label'],
+            'time' => $fact['time'],
+            'composition' => MealDiary::describe($fact['composition']),
+        ])->values()->all();
+    }
+
     private function toDiary(NutritionProfile $profile, NutritionMessage $incoming, array $message, string $intent): void
     {
+        if ($incoming->meta['conversation_diary_routed'] ?? false) {
+            return;
+        }
+
         app(HandleQuestion::class)->handle(['message' => $message], $profile, $incoming, $intent);
+        $incoming->update(['meta' => ['conversation_diary_routed' => true] + ($incoming->meta ?? [])]);
     }
 
     private function touch(NutritionConversation $conversation): void

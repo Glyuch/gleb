@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\ProcessNutritionUpdate;
 use App\Models\NutritionProfile;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -84,4 +85,20 @@ function nutritionAiResponse(string ...$texts): array
             ],
         ],
     ];
+}
+
+function conversationMessage(int $sender, int $chatId, int $messageId, array $content): void
+{
+    (new ProcessNutritionUpdate(['message' => $content + [
+        'from' => ['id' => $sender], 'chat' => ['id' => $chatId, 'type' => $chatId < 0 ? 'group' : 'private'],
+        'message_id' => $messageId, 'date' => now()->timestamp,
+    ]]))->handle();
+}
+
+function conversationCallback(int $sender, int $chatId, string $data): void
+{
+    (new ProcessNutritionUpdate(['callback_query' => [
+        'id' => 'test-callback', 'data' => $data, 'from' => ['id' => $sender],
+        'message' => ['message_id' => 9900, 'chat' => ['id' => $chatId, 'type' => $chatId < 0 ? 'group' : 'private']],
+    ]]))->handle();
 }

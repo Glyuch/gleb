@@ -1,7 +1,6 @@
 <?php
 
 use App\Jobs\AnalyzeNutritionMealDraft;
-use App\Jobs\ProcessNutritionUpdate;
 use App\Models\NutritionConversation;
 use App\Models\NutritionMealDraft;
 use App\Models\NutritionMessage;
@@ -107,18 +106,46 @@ it('keeps conversations scoped to the participant chat and leaves numbers as con
         ->and(NutritionMetric::query()->count())->toBe(0);
 });
 
-function conversationMessage(int $sender, int $chatId, int $messageId, array $content): void
-{
-    (new ProcessNutritionUpdate(['message' => $content + [
-        'from' => ['id' => $sender], 'chat' => ['id' => $chatId, 'type' => $chatId < 0 ? 'group' : 'private'],
-        'message_id' => $messageId, 'date' => now()->timestamp,
-    ]]))->handle();
-}
+it('uses Luna only for a diary ambiguity inside a conversation', function () {
+    Http::fake([
+        'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 9900]]),
+        'api.openai.com/v1/responses' => Http::response(nutritionAiResponse('Ты говоришь о завтраке?')),
+        'api.openai.com/v1/decisions' => Http::response(['answers' => [[
+            'type' => 'choice', 'choice' => 'add_food', 'probabilities' => [
+                ['value' => 'add_food', 'probability' => 0.53],
+                ['value' => 'continue_chat', 'probability' => 0.47],
+            ],
+        ]]]),
+    ]);
 
-function conversationCallback(int $sender, int $chatId, string $data): void
-{
-    (new ProcessNutritionUpdate(['callback_query' => [
-        'id' => 'test-callback', 'data' => $data, 'from' => ['id' => $sender],
-        'message' => ['message_id' => 9900, 'chat' => ['id' => $chatId, 'type' => $chatId < 0 ? 'group' : 'private']],
-    ]]))->handle();
-}
+    conversationMessage(101, -100500, 1050, ['text' => '/chat']);
+    conversationMessage(101, -100500, 1051, ['text' => 'А яблоко сюда подходит?']);
+    conversationMessage(101, -100500, 1052, ['text' => 'Добавь ещё яблоко']);
+
+    $calls = Http::recorded()->pluck('0')->filter(fn ($request) => str_contains($request->url(), 'api.openai.com'))->values();
+    expect($calls->map(fn ($request) => basename($request->url()))->all())->toBe(['responses', 'decisions'])
+        ->and($calls[1]['input'])->toContain('Ты говоришь о завтраке?', 'Добавь ещё яблоко')
+        ->and(NutritionMessage::query()->where('kind', 'conversation_choice')->count())->toBe(1)
+        ->and(NutritionMealDraft::query()->count())->toBe(0);
+});
+
+it('discusses a selected photo without creating a diary draft', function () {
+    Http::fake([
+        'api.telegram.org/bot*/getFile' => Http::response(['ok' => true, 'result' => ['file_path' => 'photos/test.jpg']]),
+        'api.telegram.org/file/*' => Http::response('image bytes'),
+        'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 9900]]),
+        'api.openai.com/v1/responses' => Http::response(nutritionAiResponse('Давай обсудим состав на фото.')),
+    ]);
+
+    conversationMessage(101, -100500, 1060, ['text' => '/chat']);
+    conversationMessage(101, -100500, 1061, ['photo' => [['file_id' => 'photo-to-discuss']]]);
+    $photo = NutritionMessage::query()->where('telegram_message_id', 1061)->sole();
+    conversationCallback(101, -100500, 'conv:photo_talk:'.$photo->id);
+    conversationCallback(101, -100500, 'conv:photo_talk:'.$photo->id);
+
+    expect(NutritionMealDraft::query()->count())->toBe(0)
+        ->and($photo->refresh()->meta['conversation_photo_processed'])->toBeTrue();
+    $calls = Http::recorded()->pluck('0')->filter(fn ($request) => str_ends_with($request->url(), '/responses'))->values();
+    expect($calls)->toHaveCount(1)
+        ->and($calls[0]['input'][0]['content'][0]['type'])->toBe('input_image');
+});

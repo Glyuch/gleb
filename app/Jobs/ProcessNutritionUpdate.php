@@ -7,6 +7,7 @@ use App\Actions\Nutrition\HandleCommand;
 use App\Actions\Nutrition\HandleConversation;
 use App\Actions\Nutrition\HandleMealDraft;
 use App\Actions\Nutrition\HandleNumbers;
+use App\Actions\Nutrition\HandlePersonalNotes;
 use App\Actions\Nutrition\HandlePhoto;
 use App\Actions\Nutrition\HandleQuestion;
 use App\Actions\Nutrition\Onboarding;
@@ -302,7 +303,7 @@ class ProcessNutritionUpdate implements ShouldQueue
         if ($telegramMessageId !== null && $callback === null) {
             $existing = NutritionMessage::query()->where('profile_id', $profile->id)->where('direction', 'in')
                 ->where('telegram_message_id', $telegramMessageId)->where('meta->chat_id', Tg::chatId($this->update))
-                ->where('kind', $kind)->first();
+                ->whereIn('kind', [$kind, 'personal_note'])->first();
             if ($existing !== null) {
                 return $existing;
             }
@@ -327,7 +328,13 @@ class ProcessNutritionUpdate implements ShouldQueue
         $update = $this->update;
 
         if (isset($update['callback_query'])) {
-            if (str_starts_with((string) ($update['callback_query']['data'] ?? ''), 'conv:')) {
+            $data = (string) ($update['callback_query']['data'] ?? '');
+            if (str_starts_with($data, 'note:')) {
+                app(HandlePersonalNotes::class)->callback($profile, $update['callback_query']);
+
+                return;
+            }
+            if (str_starts_with($data, 'conv:')) {
                 app(HandleConversation::class)->callback($profile, $update['callback_query']);
 
                 return;
@@ -338,7 +345,8 @@ class ProcessNutritionUpdate implements ShouldQueue
         }
 
         $message = $update['message'] ?? [];
-        if (app(HandleConversation::class)->handle($profile, $incoming, $message)) {
+        if (app(HandlePersonalNotes::class)->handle($profile, $incoming, $message)
+            || app(HandleConversation::class)->handle($profile, $incoming, $message)) {
             return;
         }
 

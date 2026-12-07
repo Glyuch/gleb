@@ -73,7 +73,7 @@ class TelegramClient
             'conversation_id' => $meta['conversation_id'] ?? null,
             'direction' => 'out',
             'kind' => $kind,
-            'content' => $text,
+            'content' => $kind === 'personal_note' ? null : $text,
             'telegram_message_id' => $result['message_id'] ?? null,
             'meta' => ['chat_id' => $target] + $meta,
         ]);
