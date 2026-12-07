@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Actions\Nutrition\HandleCallback;
 use App\Actions\Nutrition\HandleCommand;
+use App\Actions\Nutrition\HandleConversation;
 use App\Actions\Nutrition\HandleMealDraft;
 use App\Actions\Nutrition\HandleNumbers;
 use App\Actions\Nutrition\HandlePhoto;
@@ -89,8 +90,9 @@ class ProcessNutritionUpdate implements ShouldQueue
                 return;
             }
 
-            $this->logIncoming($profile);
-            $this->route($profile);
+            $this->normalizeMessage();
+            $incoming = $this->logIncoming($profile);
+            $this->route($profile, $incoming);
         } catch (Throwable $e) {
             if (config('nutrition.photo_diary') && isset($this->update['message']['photo'])) {
                 throw $e;
@@ -260,7 +262,21 @@ class ProcessNutritionUpdate implements ShouldQueue
         return in_array($type, ['group', 'supergroup'], true);
     }
 
-    private function logIncoming(NutritionProfile $profile): void
+    private function normalizeMessage(): void
+    {
+        $message = $this->update['message'] ?? null;
+        if (! is_array($message) || ! isset($message['rich_message'])) {
+            return;
+        }
+
+        $field = isset($message['photo']) ? 'caption' : 'text';
+        $text = Tg::messageText($message);
+        if ($text !== '') {
+            $this->update['message'][$field] = $text;
+        }
+    }
+
+    private function logIncoming(NutritionProfile $profile): NutritionMessage
     {
         $message = $this->update['message'] ?? null;
         $callback = $this->update['callback_query'] ?? null;
@@ -283,13 +299,16 @@ class ProcessNutritionUpdate implements ShouldQueue
             $telegramMessageId = $message['message_id'] ?? null;
         }
 
-        if ($kind === 'photo' && $telegramMessageId !== null && config('nutrition.photo_diary')
-            && NutritionMessage::query()->where('profile_id', $profile->id)->where('direction', 'in')
-                ->where('telegram_message_id', $telegramMessageId)->where('meta->chat_id', Tg::chatId($this->update))->exists()) {
-            return;
+        if ($telegramMessageId !== null && $callback === null) {
+            $existing = NutritionMessage::query()->where('profile_id', $profile->id)->where('direction', 'in')
+                ->where('telegram_message_id', $telegramMessageId)->where('meta->chat_id', Tg::chatId($this->update))
+                ->where('kind', $kind)->first();
+            if ($existing !== null) {
+                return $existing;
+            }
         }
 
-        NutritionMessage::query()->create([
+        return NutritionMessage::query()->create([
             'profile_id' => $profile->id,
             'direction' => 'in',
             'kind' => $kind,
@@ -303,13 +322,23 @@ class ProcessNutritionUpdate implements ShouldQueue
         ]);
     }
 
-    private function route(NutritionProfile $profile): void
+    private function route(NutritionProfile $profile, NutritionMessage $incoming): void
     {
         $update = $this->update;
 
         if (isset($update['callback_query'])) {
+            if (str_starts_with((string) ($update['callback_query']['data'] ?? ''), 'conv:')) {
+                app(HandleConversation::class)->callback($profile, $update['callback_query']);
+
+                return;
+            }
             app(HandleCallback::class)->handle($update, $profile);
 
+            return;
+        }
+
+        $message = $update['message'] ?? [];
+        if (app(HandleConversation::class)->handle($profile, $incoming, $message)) {
             return;
         }
 
@@ -319,8 +348,6 @@ class ProcessNutritionUpdate implements ShouldQueue
 
             return;
         }
-
-        $message = $update['message'] ?? [];
 
         if (isset($message['photo'])) {
             app(HandlePhoto::class)->handle($update, $profile);
@@ -334,6 +361,9 @@ class ProcessNutritionUpdate implements ShouldQueue
         }
 
         $text = $message['text'] ?? '';
+        if (trim($text) === '') {
+            return;
+        }
 
         if (str_starts_with($text, '/')) {
             app(HandleCommand::class)->handle($update, $profile);
@@ -347,7 +377,7 @@ class ProcessNutritionUpdate implements ShouldQueue
             return;
         }
 
-        app(HandleQuestion::class)->handle($update, $profile);
+        app(HandleQuestion::class)->handle($update, $profile, $incoming);
     }
 
     /**

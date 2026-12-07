@@ -12,14 +12,17 @@ class DiaryIntent
         'move_photo' => 'Указывает, к какому приёму прикрепить уже присланное фото. Новых продуктов в просьбе нет.',
         'cancel_meal' => 'Прямо просит отменить записанный приём без пересъёмки. Поправка ингредиентов сюда не относится.',
         'replace_photo' => 'Просит отменить записанный приём и явно собирается прислать другое фото.',
+        'start_chat' => 'Прямо предлагает поговорить, поболтать или обсудить тему в разговорном режиме.',
+        'continue_chat' => 'Продолжает текущий разговор, отвечает на заданный вопрос или обсуждает варианты без просьбы изменить дневник.',
         'question' => 'Вопрос о питании, программе или будущем приёме, включая «можно перекусить?» и «что лучше съесть?».',
         'other' => 'Приветствие, болтовня, статус или другое сообщение без действия с дневником.',
         'unclear' => 'По сообщению и контексту непонятно, какое действие нужно.',
     ];
 
-    public static function classify(string $text, bool $hasDraft, bool $replyToDiary, ?string $draftQuestion): string
+    public static function classify(string $text, bool $hasDraft, bool $replyToDiary, ?string $draftQuestion, ?array $conversation = null): string
     {
         $options = self::CHOICES;
+        unset($options[$conversation === null ? 'continue_chat' : 'start_chat']);
         if (! $hasDraft) {
             unset($options['correct_draft']);
         }
@@ -29,9 +32,10 @@ class DiaryIntent
             'has_open_draft' => $hasDraft,
             'is_reply_to_photo_or_diary_card' => $replyToDiary,
             'question_about_draft' => $draftQuestion,
+            'active_conversation' => $conversation,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         $answer = OpenAI::decide($context,
-            'Определи одно действие для дневника питания. Распознай смысл реплики, даже если упомянутый приём или фото ещё нужно найти. При двух правдоподобных действиях выбери unclear.',
+            'Определи, к какому действию относится реплика. При активном разговоре короткий ответ на вопрос бота продолжает разговор. Распознай смысл реплики, даже если упомянутый приём или фото ещё нужно найти. При двух правдоподобных действиях выбери unclear.',
             array_map(fn (string $value, string $description) => ['value' => $value, 'description' => $description], array_keys($options), $options),
         );
 

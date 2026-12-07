@@ -400,6 +400,7 @@ class SettingInput
         return NutritionMessage::query()
             ->where('profile_id', $profile->id)
             ->where('direction', 'out')
+            ->outsideConversation()
             ->orderByDesc('id')
             ->value('kind');
     }

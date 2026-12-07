@@ -199,7 +199,8 @@ class PromptBuilder
         $lines[] = 'Последние сообщения:';
         $messages = NutritionMessage::query()
             ->where('profile_id', $profile->id)
-            ->when($chatId !== null && $chatId < 0, fn ($query) => $query->where('meta->chat_id', $chatId))
+            ->outsideConversation()
+            ->when($chatId !== null, fn ($query) => $query->where('meta->chat_id', $chatId))
             ->orderByDesc('id')
             ->limit(30)
             ->get()

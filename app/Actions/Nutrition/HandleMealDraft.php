@@ -69,14 +69,14 @@ class HandleMealDraft
     }
 
     /** Returns the intent for actions handled by HandleQuestion. */
-    public function routeText(array $message, NutritionProfile $profile, int $chatId, DiaryTextComposition $composition): string
+    public function routeText(array $message, NutritionProfile $profile, int $chatId, DiaryTextComposition $composition, ?string $selectedIntent = null): string
     {
         $text = trim((string) ($message['text'] ?? ''));
         $replyId = (int) ($message['reply_to_message']['message_id'] ?? 0);
         $reply = $replyId > 0 ? MealDraftTarget::fromReply($profile, $chatId, $replyId) : null;
         $open = $this->openDrafts($profile, $chatId);
         $draft = $this->relatedDraft($open, $reply, $replyId);
-        $intent = DiaryIntent::classify($text, $draft !== null, $reply !== null, $draft?->question);
+        $intent = $selectedIntent ?? DiaryIntent::classify($text, $draft !== null, $reply !== null, $draft?->question);
 
         if ($intent === 'correct_draft' && $draft?->state === 'ready') {
             $this->correct($draft, $profile, $text);
@@ -94,7 +94,11 @@ class HandleMealDraft
             $reference = $this->messageTime($message, $profile);
             $reports = $composition->extract($text, $reference, addition: $intent === 'add_food');
             if ($reports === [] || collect($reports)->every(fn (array $report) => $report['items'] === [])) {
-                $this->telegram($profile)->send('Напиши, какие продукты и порции нужно записать.', chatId: $chatId);
+                if ($selectedIntent === 'meal_report') {
+                    $this->recordTextMeal($message, $profile, $chatId, ['meal' => MealDraftTarget::type($text)], 0);
+                } else {
+                    $this->telegram($profile)->send('Напиши, какие продукты и порции нужно записать.', chatId: $chatId);
+                }
 
                 return 'handled';
             }

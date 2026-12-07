@@ -53,10 +53,24 @@ class TelegramClient
             $params['reply_markup'] = json_encode(['inline_keyboard' => $inlineKeyboard]);
         }
 
+        if (isset($meta['message_thread_id']) && (int) $meta['message_thread_id'] > 0) {
+            $params['message_thread_id'] = (int) $meta['message_thread_id'];
+        }
+        if (isset($meta['reply_to_message_id']) && (int) $meta['reply_to_message_id'] > 0) {
+            $params['reply_parameters'] = [
+                'message_id' => (int) $meta['reply_to_message_id'],
+                'allow_sending_without_reply' => true,
+            ];
+        }
+        if (($meta['force_reply'] ?? false) === true && $inlineKeyboard === null) {
+            $params['reply_markup'] = ['force_reply' => true, 'selective' => true];
+        }
+
         $result = $this->api('sendMessage', $params);
 
         NutritionMessage::query()->create([
             'profile_id' => $this->profileId,
+            'conversation_id' => $meta['conversation_id'] ?? null,
             'direction' => 'out',
             'kind' => $kind,
             'content' => $text,

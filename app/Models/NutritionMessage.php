@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 
@@ -20,6 +21,7 @@ class NutritionMessage extends Model
 {
     protected $fillable = [
         'profile_id',
+        'conversation_id',
         'direction',
         'kind',
         'content',
@@ -27,10 +29,17 @@ class NutritionMessage extends Model
         'meta',
     ];
 
+    public function scopeOutsideConversation(Builder $query): Builder
+    {
+        return $query->whereNull('conversation_id')
+            ->where(fn (Builder $query) => $query->whereNull('kind')->orWhere('kind', '!=', 'personal_note'));
+    }
+
     protected function casts(): array
     {
         return [
             'profile_id' => 'integer',
+            'conversation_id' => 'integer',
             'meta' => 'array',
         ];
     }

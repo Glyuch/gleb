@@ -81,6 +81,7 @@ class HandlePhoto
         $lastOutKind = NutritionMessage::query()
             ->where('profile_id', $profile->id)
             ->where('direction', 'out')
+            ->outsideConversation()
             ->orderByDesc('id')
             ->value('kind');
         $hasSteps = NutritionMetric::query()

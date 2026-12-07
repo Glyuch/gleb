@@ -22,13 +22,13 @@ use Carbon\CarbonImmutable;
 
 class HandleQuestion
 {
-    public function handle(array $update, NutritionProfile $profile): void
+    public function handle(array $update, NutritionProfile $profile, ?NutritionMessage $incoming = null, ?string $selectedIntent = null): void
     {
         $tg = app(TelegramClient::class);
         $tg->profileId = $profile->id;
 
         // Ожидание значения настройки/времени приёма перехватываем до модели.
-        if (SettingInput::intercept($update, $profile)) {
+        if ($selectedIntent === null && SettingInput::intercept($update, $profile)) {
             return;
         }
 
@@ -38,12 +38,12 @@ class HandleQuestion
 
         // Ожидание уточнения после кнопки «🔄 Переоценить»: следующий текст —
         // авторитетное описание, пересчитываем ИМЕННО тот приём.
-        if ($this->interceptReeval($tg, $profile, $text, $now, $chatId)) {
+        if ($selectedIntent === null && $this->interceptReeval($tg, $profile, $text, $now, $chatId)) {
             return;
         }
 
         if (config('nutrition.photo_diary') && $chatId !== null) {
-            $intent = app(HandleMealDraft::class)->routeText($update['message'] ?? [], $profile, $chatId, app(DiaryTextComposition::class));
+            $intent = app(HandleMealDraft::class)->routeText($update['message'] ?? [], $profile, $chatId, app(DiaryTextComposition::class), $selectedIntent);
             $date = MealDraftTarget::date($text, $now);
             if ($date !== null && $date !== $now->toDateString() && in_array($intent, ['correct_meal', 'cancel_meal', 'replace_photo'], true)) {
                 $tg->send('Для правки за другой день открой нужную запись в истории.', chatId: $chatId);
@@ -52,6 +52,9 @@ class HandleQuestion
             }
             match ($intent) {
                 'handled' => null,
+                'start_chat' => $incoming === null
+                    ? $this->answer($tg, $profile, $text, $now, $chatId)
+                    : app(HandleConversation::class)->start($profile, $incoming, $update['message'], $text),
                 'correct_meal' => $this->correctMeal($tg, $profile, $text, $now, $chatId, MealDraftTarget::type($text)),
                 'cancel_meal', 'replace_photo' => $this->cancelMeal($tg, $profile, $now, $chatId, MealDraftTarget::type($text), $intent === 'replace_photo'),
                 'question', 'other' => $this->answer($tg, $profile, $text, $now, $chatId),
@@ -267,6 +270,7 @@ class HandleQuestion
         return NutritionMessage::query()
             ->where('profile_id', $profile->id)
             ->where('direction', 'out')
+            ->outsideConversation()
             ->orderByDesc('id')
             ->value('kind');
     }
