@@ -7,6 +7,7 @@ use App\Jobs\EvaluateNutritionMealEntry;
 use App\Models\NutritionMeal;
 use App\Models\NutritionMealDraft;
 use App\Models\NutritionMealEntry;
+use App\Models\NutritionMessage;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\ConfirmMealDraft;
 use App\Support\Nutrition\DiaryIntent;
@@ -63,7 +64,7 @@ class HandleMealDraft
             return false;
         }
 
-        $this->correct($draft, $profile, $text);
+        $this->correct($draft, $profile, $text, $message);
 
         return true;
     }
@@ -79,7 +80,7 @@ class HandleMealDraft
         $intent = $selectedIntent ?? DiaryIntent::classify($text, $draft !== null, $reply !== null, $draft?->question);
 
         if ($intent === 'correct_draft' && $draft?->state === 'ready') {
-            $this->correct($draft, $profile, $text);
+            $this->correct($draft, $profile, $text, $message);
 
             return 'handled';
         }
@@ -205,7 +206,7 @@ class HandleMealDraft
                 'editing' => false,
             ]));
             if ($updated?->state === 'ready') {
-                $this->messages->show($updated, $profile);
+                $this->messages->show($updated, $profile, replyTo: $message);
             }
 
             return;
@@ -244,7 +245,7 @@ class HandleMealDraft
             ]);
         }, attempts: 3);
         if ($addition !== null) {
-            $this->messages->show($addition, $profile);
+            $this->messages->show($addition, $profile, replyTo: $message);
         }
     }
 
@@ -444,8 +445,16 @@ class HandleMealDraft
         }
     }
 
-    private function correct(NutritionMealDraft $draft, NutritionProfile $profile, string $text): void
+    private function correct(NutritionMealDraft $draft, NutritionProfile $profile, string $text, array $message = []): void
     {
+        $messageId = (int) ($message['message_id'] ?? 0);
+        if ($messageId > 0 && NutritionMessage::query()->where('profile_id', $profile->id)
+            ->where('direction', 'out')->where('kind', 'meal_draft')->whereNotNull('telegram_message_id')
+            ->where('meta->chat_id', $draft->chat_id)->where('meta->meal_draft_id', $draft->id)
+            ->where('meta->reply_to_message_id', $messageId)->exists()) {
+            return;
+        }
+
         $question = filled($draft->question) ? 'На вопрос «'.$draft->question.'» ответили: ' : '';
         $items = $this->ai->revise($draft->proposed_items ?? [], $question.$text);
         if ($items === null && empty($draft->proposed_items) && $draft->editing) {
@@ -453,7 +462,7 @@ class HandleMealDraft
             $items = DiaryPhotoAnalysis::items(array_map(fn ($name) => ['name' => $name], $parts));
         }
         if ($items === null) {
-            $this->messages->show($draft, $profile, notice: 'Уточни, какой продукт или порцию изменить.');
+            $this->messages->show($draft, $profile, notice: 'Уточни, какой продукт или порцию изменить.', replyTo: $message);
 
             return;
         }
@@ -462,7 +471,7 @@ class HandleMealDraft
             'proposed_items' => $items, 'question' => null, 'editing' => false,
         ]));
         if ($updated !== null) {
-            $this->messages->show($updated, $profile);
+            $this->messages->show($updated, $profile, notice: 'Уточнение учтено.', replyTo: $message);
         }
     }
 

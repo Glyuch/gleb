@@ -9,7 +9,7 @@ use Carbon\CarbonImmutable;
 
 class MealDraftMessages
 {
-    public function show(NutritionMealDraft $draft, NutritionProfile $profile, bool $chooseTarget = false, ?string $notice = null): bool
+    public function show(NutritionMealDraft $draft, NutritionProfile $profile, bool $chooseTarget = false, ?string $notice = null, array $replyTo = []): bool
     {
         $entry = $draft->target_entry_id === null ? null : MealDiary::entries($profile)->find($draft->target_entry_id);
         $slot = $draft->target_planned_meal_id === null ? null : NutritionMeal::query()
@@ -89,20 +89,26 @@ class MealDraftMessages
         $tg = app(TelegramClient::class);
         $tg->profileId = $profile->id;
         $text = implode("\n", $lines);
-        if ($draft->prompt_message_id !== null && $tg->api('editMessageText', [
+        $replyId = (int) ($replyTo['message_id'] ?? 0);
+        $editExisting = fn (): bool => $draft->prompt_message_id !== null && $tg->api('editMessageText', [
             'chat_id' => $draft->chat_id, 'message_id' => $draft->prompt_message_id, 'text' => $text,
             'parse_mode' => 'HTML', 'reply_markup' => ['inline_keyboard' => $buttons],
-        ]) !== null) {
+        ]) !== null;
+        if ($replyId === 0 && $editExisting()) {
             return true;
         }
 
-        $messageId = $tg->send($text, $buttons, 'meal_draft', $draft->chat_id, ['meal_draft_id' => $draft->id]);
+        $meta = ['meal_draft_id' => $draft->id];
+        if ($replyId > 0) {
+            $meta += ['reply_to_message_id' => $replyId, 'message_thread_id' => Tg::threadId($replyTo)];
+        }
+        $messageId = $tg->send($text, $buttons, 'meal_draft', $draft->chat_id, $meta);
         if ($messageId !== null) {
             NutritionMealDraft::query()->whereKey($draft->id)->where('version', $draft->version)
                 ->update(['prompt_message_id' => $messageId]);
         }
 
-        return $messageId !== null;
+        return $messageId !== null || ($replyId > 0 && $editExisting());
     }
 
     public static function needsTarget(NutritionMealDraft $draft): bool
