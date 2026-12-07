@@ -5,6 +5,7 @@ import {
     movePosition,
     positionFromHash,
     presentationTarget,
+    stepCount,
 } from './presentation';
 import type { Position } from './presentation';
 import type { Scene } from './scenes';
@@ -226,9 +227,12 @@ export function usePresentation(
                 return;
             }
 
+            const scene = scenes[position.slide];
+            const finalStep = stepCount(scene) - 1;
+
             if (
-                scenes[position.slide].kind === 'finish' &&
-                position.step === 0 &&
+                scene.kind === 'finish' &&
+                position.step === finalStep - 1 &&
                 direction === 1 &&
                 room?.manageUrl &&
                 !room.ended
@@ -242,7 +246,7 @@ export function usePresentation(
                     });
 
                     if (ended) {
-                        commit({ ...position, step: 1 }, ended, true);
+                        commit({ ...position, step: finalStep }, ended, true);
                     }
                 } finally {
                     locked.current = false;
@@ -252,15 +256,14 @@ export function usePresentation(
                 return;
             }
 
-            if (room?.ended && scenes[position.slide].kind === 'finish') {
-                commit({ ...position, step: 1 }, room, true);
+            if (room?.ended && scene.kind === 'finish') {
+                commit({ ...position, step: finalStep }, room, true);
 
                 return;
             }
 
             const revealed =
-                room?.question?.id === scenes[position.slide].poll &&
-                room?.revealed;
+                room?.question?.id === scene.poll && room?.revealed;
             await navigate(
                 movePosition(scenes, position, direction, Boolean(revealed)),
             );

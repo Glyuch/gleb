@@ -34,6 +34,14 @@ import {
 } from './architecture-scenes';
 import AudiencePortrait from './audience-portrait';
 import { FinuslugiLogo } from './brand';
+import EcosystemsInteraction from './ecosystems-interactions';
+import {
+    ecosystemsBlocks,
+    ecosystemsDuration,
+    ecosystemsScenes,
+    ecosystemsSources,
+    ecosystemsTitle,
+} from './ecosystems-scenes';
 import {
     institutionsBlocks,
     institutionsScenes,
@@ -64,6 +72,13 @@ import { usePresentation } from './use-presentation';
 import './lecture.css';
 
 const decks = {
+    ecosystems: {
+        title: ecosystemsTitle,
+        scenes: ecosystemsScenes,
+        blocks: ecosystemsBlocks,
+        sources: ecosystemsSources,
+        duration: ecosystemsDuration,
+    },
     literacy: {
         title: 'Деньги. Рынок. Вы.',
         scenes: literacyScenes,
@@ -170,6 +185,7 @@ function Lecture({
     const { title, scenes, blocks, sources, duration } =
         decks[deck ?? 'literacy'];
     const institutions = deck === 'institutions';
+    const ecosystems = deck === 'ecosystems';
     const [scale, setScale] = useState(1);
     const [panel, setPanel] = useState(false);
     const [notes, setNotes] = useState(false);
@@ -191,6 +207,11 @@ function Lecture({
     const { slide, step, active: clicker, go, move } = playback;
     const [running, setRunning] = useState(playback.active);
     const scene = scenes[slide];
+    const webScene = ecosystems
+        ? ecosystemsScenes[slide]
+        : institutions
+          ? institutionsScenes[slide]
+          : null;
     const presentationProps = clicker
         ? { presentationStep: step, onPresentationStepChange: playback.setStep }
         : {};
@@ -367,7 +388,7 @@ function Lecture({
             .padStart(2, '0');
     const planned = scenes
         .slice(0, slide)
-        .reduce((sum, s) => sum + s.minutes, 0);
+        .reduce((sum, s) => sum + s.minutes + (s.breakAfter ?? 0), 0);
 
     return (
         <>
@@ -375,7 +396,8 @@ function Lecture({
             <div
                 className={
                     'lecture-shell' +
-                    (institutions ? ' institutions-shell' : '') +
+                    (webScene ? ' institutions-shell' : '') +
+                    (ecosystems ? ' ecosystems-shell' : '') +
                     (clicker ? ' clicker-mode' : '')
                 }
             >
@@ -470,16 +492,25 @@ function Lecture({
                     <section
                         className={
                             'lecture-slide ' +
-                            (institutions
+                            (webScene
                                 ? 'institutions-slide'
                                 : 'slide-' + scene.kind)
                         }
                         aria-label={'Слайд ' + (slide + 1)}
                     >
-                        {institutions ? (
+                        {webScene ? (
                             <InstitutionsSlide
                                 key={slide}
-                                scene={institutionsScenes[slide]}
+                                scene={webScene}
+                                duration={duration}
+                                interaction={
+                                    webScene.body.layout === 'interactive' && (
+                                        <EcosystemsInteraction
+                                            model={webScene.body.model}
+                                            {...presentationProps}
+                                        />
+                                    )
+                                }
                                 question={question}
                                 room={room}
                                 isPresenter={isPresenter}
@@ -1083,7 +1114,13 @@ function Lecture({
                                                 {String(i + 1).padStart(2, '0')}
                                             </span>
                                             <b>{s.title}</b>
-                                            <small>{s.minutes} мин</small>
+                                            <small>
+                                                {s.minutes} мин
+                                                {s.breakAfter &&
+                                                    ' + перерыв ' +
+                                                        s.breakAfter +
+                                                        ' мин'}
+                                            </small>
                                         </button>
                                     ))}
                                 </div>
@@ -1106,7 +1143,9 @@ function Lecture({
                                 </button>
                                 <h2>Материалы и источники</h2>
                                 <p>
-                                    {institutions ? (
+                                    {ecosystems ? (
+                                        'Лекция по авторской презентации Глеба Юченкова. Схемы и расчёты на слайдах используют учебные примеры.'
+                                    ) : institutions ? (
                                         'Презентация Глеба Юченкова и материалы к обсуждению институтов финансового рынка.'
                                     ) : deck ? (
                                         'В основе — лекции Глеба Юченкова об институциональном устройстве рынка и инфраструктуре четырёх сегментов. Кейс финтех-витрины использует рамку из лекции о корпорациях и стартапах.'
@@ -1191,8 +1230,9 @@ function Lecture({
                                     {institutions
                                         ? 'Ссылки «Из первой части» открываются в другой вкладке.'
                                         : 'Карта и примеры раскрываются тем же кликером.'}{' '}
-                                    На финальном слайде следующее нажатие
-                                    завершит эфир.
+                                    {ecosystems
+                                        ? 'После итогов финального опроса следующее нажатие завершит эфир.'
+                                        : 'На финальном слайде следующее нажатие завершит эфир.'}
                                 </p>
                                 <p className="fine">
                                     Рабочий формат — 1920 × 1080. Встроенный

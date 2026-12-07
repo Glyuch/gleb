@@ -35,7 +35,11 @@ export function stepCount(scene: Scene): number {
                 moneybox: 2,
                 funding: 5,
                 pitch: 4,
-                finish: 2,
+                finish: scene.poll ? 5 : 2,
+                payment: 4,
+                credit: 4,
+                budget: 3,
+                insurance: 2,
             } as Record<string, number>
         )[scene.kind] ?? 1
     );
@@ -78,7 +82,7 @@ export function movePosition(
         });
     }
 
-    if (current.step > 0 && !(scene.kind === 'poll' && revealed)) {
+    if (current.step > 0 && !(scene.poll && revealed)) {
         return { ...current, step: current.step - 1 };
     }
 
@@ -91,7 +95,7 @@ export function movePosition(
     // Going backwards may review a question, but must never reveal its answer.
     return {
         slide: current.slide - 1,
-        step: previous.kind === 'poll' ? 0 : stepCount(previous) - 1,
+        step: previous.poll ? 0 : stepCount(previous) - 1,
     };
 }
 export function presentationTarget(scene: Scene, step: number) {
@@ -138,12 +142,13 @@ export function nextCue(scene: Scene, step: number): string {
             : 'Следующий вопрос';
     }
 
-    if (scene.kind === 'poll') {
+    if (scene.poll) {
         return [
             'Открыть голосование',
             'Закрыть голосование',
             'Показать результаты',
-            'Следующий слайд',
+            scene.kind === 'finish' ? 'Завершить лекцию' : 'Следующий слайд',
+            'Лекция завершена',
         ][step];
     }
 

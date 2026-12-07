@@ -1,4 +1,4 @@
-import type { Scene } from './scenes';
+import type { WebScene } from './web-scene';
 
 export const institutionsTitle =
     'Архитектура финансового рынка: институциональный и экосистемный подход';
@@ -11,20 +11,7 @@ export const institutionsBlocks = [
     'Рынок и регулятор',
 ];
 
-type TopicPoint = [title: string, text: string];
-type TopicGroup = { title: string; points: TopicPoint[] };
-
-export type InstitutionsScene = Scene & {
-    recap?: { slide: number; label: string };
-    prompt?: string;
-    body:
-        | {
-              layout: 'cover' | 'grid' | 'layers' | 'comparison';
-              points: TopicPoint[];
-          }
-        | { layout: 'route'; groups: TopicGroup[] };
-};
-export const institutionsScenes: InstitutionsScene[] = [
+export const institutionsScenes: WebScene[] = [
     {
         title: institutionsTitle,
         subtitle:

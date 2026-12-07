@@ -1,0 +1,259 @@
+.institutions-shell.ecosystems-shell {
+    --institutions-accent: #1b625b;
+    --institutions-border: #d7e4e0;
+}
+
+.ecosystems-shell .institutions-main {
+    background: linear-gradient(120deg, #f8fbfa, transparent 80%);
+}
+
+.ecosystems-shell .institutions-heading h1 {
+    color: #172d29;
+}
+
+.ecosystems-shell .institutions-prompt {
+    background: #eaf5f1;
+    color: #224940;
+}
+
+.ecosystems-shell [data-layout='cover'] .institutions-points > div {
+    padding-block: 18px;
+}
+
+.ecosystems-shell [data-layout='layers'] .institutions-points > div {
+    border-left-color: #9dc8bc;
+}
+
+.ecosystems-shell [data-layout='comparison'] .institutions-points > div,
+.ecosystems-shell .institutions-links button {
+    border-color: #abd0c6;
+    background: #edf6f2;
+}
+
+.eco-interaction {
+    margin-top: 26px;
+}
+
+.eco-steps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.eco-steps button {
+    padding: 10px 18px;
+    border: 1px solid #98bdb4;
+    border-radius: 7px;
+    color: #28564d;
+    font-size: 22px;
+}
+
+.eco-steps button[aria-pressed='true'] {
+    background-color: #d9ede7;
+    border-color: #1b625b;
+    color: #153a33;
+    font-weight: 700;
+}
+
+.eco-result {
+    padding: 20px 26px;
+    border: 1px solid #c5dbd4;
+    background: #f0f7f4;
+    border-radius: 12px;
+    color: #223f38;
+    font-size: 24px;
+}
+
+.eco-result .eco-fine {
+    margin-top: 10px;
+    color: #485e56;
+    font-size: 20px;
+}
+
+.eco-payment-route {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: stretch;
+    margin-bottom: 22px;
+}
+
+.eco-payment-route strong,
+.eco-payment-route span {
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    padding: 18px 10px;
+    border-radius: 10px;
+    text-align: center;
+}
+
+.eco-payment-route strong {
+    background: #ffffff;
+    border: 1px solid #bbd5cd;
+    font-size: 29px;
+    min-height: 100px;
+}
+
+.eco-payment-route b {
+    color: #267966;
+    font-size: 38px;
+    line-height: 1;
+}
+
+.eco-credit,
+.eco-insurance {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.24fr);
+    gap: 32px;
+}
+
+.eco-credit section {
+    background: white;
+    padding: 13px 15px 7px;
+    margin-bottom: 14px;
+    border-radius: 8px;
+}
+
+.eco-credit h2 {
+    margin: 0 0 5px;
+    font-size: 28px;
+}
+
+.eco-credit dl {
+    margin: 0;
+}
+
+.eco-credit dl > div {
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 8px 0;
+    border-top: 1px solid #dce8e4;
+}
+
+.eco-credit dt {
+    font-size: 22px;
+}
+
+.eco-credit dd {
+    margin: 0;
+    white-space: nowrap;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.eco-ledger {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 23px;
+    line-height: 1.2;
+}
+
+.eco-ledger :is(th, td) {
+    padding: 11px 9px;
+    border-bottom: 1px solid #c7dbd5;
+    text-align: left;
+}
+
+.eco-ledger thead {
+    color: #38594e;
+}
+
+.eco-ledger tfoot {
+    background: #e0eee8;
+    font-weight: 700;
+}
+
+.eco-ledger :is(th, td):last-child {
+    white-space: nowrap;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.eco-ledger tbody th {
+    font-weight: 500;
+}
+
+.eco-ratio {
+    display: grid;
+    align-content: center;
+    justify-items: start;
+    gap: 7px;
+    padding: 12px;
+}
+
+.eco-ratio strong {
+    font-size: 70px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+}
+
+.eco-ratio small {
+    color: #485e56;
+}
+
+.eco-result [data-loss='true'] {
+    color: #a02225;
+}
+
+@media (max-width: 760px), (max-width: 1000px) and (orientation: portrait) {
+    .eco-interaction {
+        margin-top: 18px;
+    }
+    .eco-steps {
+        gap: 6px;
+        margin-bottom: 10px;
+    }
+    .eco-steps button {
+        font-size: 14px;
+        padding: 7px 10px;
+    }
+    .eco-result {
+        padding: 10px;
+    }
+    .eco-credit,
+    .eco-insurance,
+    .eco-payment-route {
+        grid-template-columns: 1fr;
+        gap: 10px;
+    }
+    .eco-payment-route strong {
+        min-height: 0;
+        font-size: 18px;
+        padding: 10px 6px;
+    }
+    .eco-payment-route span {
+        font-size: 15px;
+        padding: 0;
+    }
+    .eco-payment-route b {
+        display: none;
+    }
+    .eco-result,
+    .eco-credit dt,
+    .eco-ledger {
+        font-size: 15px;
+    }
+    .eco-result .eco-fine {
+        font-size: 13px;
+    }
+    .eco-credit h2 {
+        font-size: 20px;
+    }
+    .eco-credit section {
+        margin: 0;
+        padding: 10px;
+    }
+    .eco-credit {
+        margin-bottom: 10px;
+    }
+    .eco-ledger :is(th, td) {
+        padding: 8px 6px;
+    }
+    .eco-ratio strong {
+        font-size: 40px;
+    }
+}

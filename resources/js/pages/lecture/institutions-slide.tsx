@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { show } from '@/actions/App/Http/Controllers/LectureController';
-import type { InstitutionsScene } from './institutions-scenes';
 import Poll from './poll';
+import type { WebScene } from './web-scene';
 import './institutions.css';
 
 type Props = Omit<ComponentProps<typeof Poll>, 'question'> & {
-    scene: InstitutionsScene;
+    scene: WebScene;
+    duration?: number;
+    interaction?: ReactNode;
     question?: ComponentProps<typeof Poll>['question'];
 };
 
-function SlideBody({ body }: { body: InstitutionsScene['body'] }) {
+function SlideBody({
+    body,
+}: {
+    body: Exclude<WebScene['body'], { layout: 'interactive' }>;
+}) {
     if (body.layout === 'route') {
         return (
             <div className="institutions-route">
@@ -51,12 +57,15 @@ function SlideBody({ body }: { body: InstitutionsScene['body'] }) {
 export default function InstitutionsSlide({
     scene,
     question,
+    duration = 60,
+    interaction,
     ...pollProps
 }: Props) {
     const [previewVote, setPreviewVote] = useState(false);
     const content = useRef<HTMLDivElement>(null);
     const voting = Boolean(
         question &&
+        !pollProps.room?.ended &&
         (pollProps.clicker ? (pollProps.step ?? 0) > 0 : previewVote),
     );
     const cover = scene.body.layout === 'cover';
@@ -95,7 +104,7 @@ export default function InstitutionsSlide({
                 <header className="institutions-heading">
                     {cover && (
                         <p className="institutions-credit">
-                            Глеб Юченков · 60 минут
+                            Глеб Юченков · {duration} минут
                         </p>
                     )}
                     <h1>{scene.title}</h1>
@@ -103,8 +112,17 @@ export default function InstitutionsSlide({
                         <p className="institutions-intro">{scene.subtitle}</p>
                     )}
                 </header>
-                <SlideBody body={scene.body} />
+                {scene.body.layout === 'interactive' ? (
+                    interaction
+                ) : (
+                    <SlideBody body={scene.body} />
+                )}
             </div>
+            {scene.breakAfter && (
+                <p className="institutions-prompt">
+                    После практикума · перерыв {scene.breakAfter} минут
+                </p>
+            )}
             {scene.prompt && (
                 <p className="institutions-prompt">{scene.prompt}</p>
             )}

@@ -4,6 +4,7 @@ export type Scene = {
     kind: string;
     block: number;
     minutes: number;
+    breakAfter?: number;
     stage?: number;
     poll?: string;
     cards?: [title: string, detail: string][];

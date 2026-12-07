@@ -138,6 +138,40 @@ it('isolates the standalone institutions presentation, its two polls and its roo
         ->assertOk()->assertJsonPath('counts', [0, 1, 0])->assertJsonPath('question.correctIndex', null);
 });
 
+it('opens the two-hour lecture with its own room and audience questions', function () {
+    $this->get('/lecture/ecosystems')->assertInertia(fn (Assert $page) => $page
+        ->component('lecture/index', false)
+        ->where('deck', 'ecosystems')
+        ->has('questions', 2)
+        ->where('questions.0.id', 'ecosystems_card')
+        ->where('questions.1.id', 'ecosystems_future')
+        ->missing('questions.0.correctIndex'));
+    $this->get('/admin/lecture/ecosystems')->assertRedirect('/login');
+    $this->postJson('/admin/lecture/rooms/ecosystems')->assertUnauthorized();
+
+    $this->actingAs(lectureOwner());
+    $room = $this->postJson('/admin/lecture/rooms/ecosystems', ['reuse' => true])
+        ->assertCreated()->assertJsonPath('deck', 'ecosystems')->json('code');
+    $this->postJson('/admin/lecture/rooms/ecosystems', ['reuse' => true])
+        ->assertOk()->assertJsonPath('code', $room);
+    $this->get('/admin/lecture/ecosystems')->assertInertia(fn (Assert $page) => $page
+        ->where('room.code', $room)->where('createRoomUrl', route('lecture.rooms.store', ['deck' => 'ecosystems'])));
+
+    $manage = route('lecture.rooms.update', $room);
+    $this->patchJson($manage, ['action' => 'question', 'questionId' => 'architecture_card'])->assertUnprocessable();
+    $revision = $this->patchJson($manage, [
+        'action' => 'present', 'phase' => 'open', 'commandId' => (string) Str::uuid(), 'questionId' => 'ecosystems_future',
+    ])->assertOk()->assertJsonPath('open', true)->json('revision');
+    $this->get(route('lecture.join', $room))->assertInertia(fn (Assert $page) => $page->where('room.deck', 'ecosystems'));
+    $this->withCookie('lecture_participant', str_repeat('d', 64))->postJson(route('lecture.vote', $room), [
+        'questionId' => 'ecosystems_future', 'revision' => $revision, 'option' => 1,
+    ])->assertOk()->assertJsonPath('totalVotes', 1);
+    $this->patchJson($manage, [
+        'action' => 'present', 'phase' => 'results', 'commandId' => (string) Str::uuid(), 'questionId' => 'ecosystems_future',
+    ])->assertOk()->assertJsonPath('counts', [0, 1, 0]);
+    $this->patchJson($manage, ['action' => 'end'])->assertOk()->assertJsonPath('ended', true);
+});
+
 it('opens architecture polls in the shared audience flow and rejects other decks questions', function () {
     $owner = lectureOwner();
     $rooms = app(LectureRooms::class);

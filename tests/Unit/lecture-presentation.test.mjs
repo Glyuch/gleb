@@ -5,6 +5,10 @@ import ts from 'typescript';
 import { scenes } from '../../resources/js/pages/lecture/scenes.ts';
 import { architectureScenes } from '../../resources/js/pages/lecture/architecture-scenes.ts';
 import { institutionsScenes } from '../../resources/js/pages/lecture/institutions-scenes.ts';
+import {
+    ecosystemsDuration,
+    ecosystemsScenes,
+} from '../../resources/js/pages/lecture/ecosystems-scenes.ts';
 import * as flow from '../../resources/js/pages/lecture/presentation.ts';
 
 const firstMapSlide = scenes.findIndex((scene) => scene.kind === 'map');
@@ -237,7 +241,7 @@ test('clicker keys, bounded URL steps and content poll clearing', () => {
 
 // Exercise the real hook's asynchronous transitions with a deterministic hook host.
 // React rendering is covered separately by the component SSR checks.
-function harness(initialRoom, handler, savedEntries = []) {
+function harness(initialRoom, handler, savedEntries = [], deckScenes = scenes) {
     const state = [];
     let cursor = 0;
     let room = initialRoom;
@@ -321,7 +325,7 @@ function harness(initialRoom, handler, savedEntries = []) {
                 send,
                 '/create',
                 true,
-                scenes,
+                deckScenes,
                 null,
             );
         },
@@ -505,4 +509,47 @@ test('new portrait order ignores old stored positions and restores current-versi
     ]);
     assert.equal(current.render().active, true);
     assert.equal(current.render().slide, firstMapSlide);
+});
+
+test('ecosystems lecture keeps the two-hour schedule, two polls and the interactive steps', () => {
+    assert.equal(ecosystemsDuration, 120);
+    assert.equal(ecosystemsScenes.length, 30);
+    assert.equal(ecosystemsScenes[15].breakAfter, 5);
+    assert.equal(
+        ecosystemsScenes
+            .filter((scene) => scene.block === 3)
+            .reduce((time, scene) => time + scene.minutes, 0),
+        33,
+    );
+    assert.deepEqual(
+        ecosystemsScenes
+            .filter((scene) => scene.poll)
+            .map((scene) => scene.poll),
+        ['ecosystems_card', 'ecosystems_future'],
+    );
+    const interactive = ecosystemsScenes.filter(
+        (scene) => scene.body.layout === 'interactive',
+    );
+    assert.deepEqual(interactive.map(flow.stepCount), [4, 4, 3, 2]);
+    for (const scene of ecosystemsScenes.filter((scene) => scene.recap)) {
+        assert.ok(architectureScenes[scene.recap.slide - 1]);
+    }
+});
+
+test('the closing poll advances through its phases before ending the room', async () => {
+    const finalScene = ecosystemsScenes.at(-1);
+    const h = harness(baseRoom, successful, [], [finalScene]);
+
+    assert.equal(await h.render().start(), true);
+    for (let step = 1; step <= 3; step++) {
+        await h.render().move(1);
+        assert.equal(h.render().step, step);
+        assert.equal(h.sent.at(-1).body.phase, flow.pollPhases[step]);
+    }
+
+    assert.equal(flow.nextCue(finalScene, 3), 'Завершить лекцию');
+    await h.render().move(1);
+    assert.equal(h.sent.at(-1).body.action, 'end');
+    assert.equal(h.render().step, 4);
+    assert.equal(flow.nextCue(finalScene, 4), 'Лекция завершена');
 });

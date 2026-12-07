@@ -40,6 +40,7 @@ class LectureRooms
         return config(match ($deck) {
             'architecture' => 'lecture-architecture.questions',
             'institutions' => 'lecture-institutions.questions',
+            'ecosystems' => 'lecture-ecosystems.questions',
             default => 'lecture.questions',
         });
     }
@@ -47,7 +48,7 @@ class LectureRooms
     /** @return list<string> */
     public function questionIds(): array
     {
-        return array_keys($this->questions() + $this->questions('architecture') + $this->questions('institutions'));
+        return array_keys($this->questions() + $this->questions('architecture') + $this->questions('institutions') + $this->questions('ecosystems'));
     }
 
     /** @return list<array{id: string, text: string, options: list<string>}> */

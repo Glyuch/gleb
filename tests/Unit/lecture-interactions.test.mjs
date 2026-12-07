@@ -10,6 +10,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { institutionsScenes } from '../../resources/js/pages/lecture/institutions-scenes.ts';
 
+import {
+    budgetScenario,
+    creditScenario,
+    insuranceScenario,
+} from '../../resources/js/pages/lecture/ecosystems-finance.ts';
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const modules = new Map();
 
@@ -250,4 +256,32 @@ test('Standalone live poll switches from the HTML slide to voting', () => {
     const voting = render(InstitutionsSlide, { ...props, step: 1 });
     assert.match(voting, /<h1>Вопрос голосования<\/h1>/);
     assert.match(voting, /poll-option/);
+});
+
+test('credit cost, risk weights and portfolio limits act on distinct quantities', () => {
+    const base = creditScenario(18, 100, 30);
+    const higherRate = creditScenario(30, 100, 30);
+    const higherWeight = creditScenario(30, 150, 30);
+    const tighterLimit = creditScenario(30, 150, 20);
+
+    assert.equal(Math.round(base.monthlyPayment), 5501);
+    assert.ok(higherRate.monthlyPayment > base.monthlyPayment);
+    assert.ok(higherRate.debtBurden > base.debtBurden);
+    assert.equal(higherRate.capitalHeadroom, 2000);
+    assert.equal(higherWeight.monthlyPayment, higherRate.monthlyPayment);
+    assert.equal(higherWeight.capitalHeadroom, -1000);
+    assert.equal(tighterLimit.availableIssuance, 25_000);
+    assert.ok(tighterLimit.shareAfterLoan > 20);
+});
+
+test('budget and insurance scenarios reconcile cash and profit', () => {
+    assert.equal(budgetScenario(0, 0).remainder, 3000);
+    assert.equal(budgetScenario(8000, 0).remainder, -5000);
+    assert.equal(budgetScenario(8000, 5000).remainder, 0);
+    const normal = insuranceScenario(64);
+    const stress = insuranceScenario(76);
+    assert.equal(normal.profit, 10);
+    assert.equal(normal.combinedRatio, 94);
+    assert.equal(stress.profit, -2);
+    assert.equal(stress.combinedRatio, 106);
 });

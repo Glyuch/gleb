@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { show } from '@/actions/App/Http/Controllers/LectureController';
 import { architectureTitle } from './architecture-scenes';
 import { FinuslugiLogo } from './brand';
+import { ecosystemsTitle } from './ecosystems-scenes';
 import { institutionsTitle } from './institutions-scenes';
 import {
     isPortraitQuestion,
@@ -13,6 +14,13 @@ import {
 import { formatVoteCount, useLectureRoom } from './room-client';
 import type { Room } from './types';
 import './lecture.css';
+
+const lectureTitles = {
+    institutions: institutionsTitle,
+    architecture: architectureTitle,
+    ecosystems: ecosystemsTitle,
+    literacy: 'Деньги. Рынок. Вы.',
+};
 
 export default function Join({ room: initialRoom }: { room: Room }) {
     const { room, error, busy, send } = useLectureRoom(initialRoom);
@@ -28,12 +36,7 @@ export default function Join({ room: initialRoom }: { room: Room }) {
     }
 
     const question = room.question;
-    const title =
-        room.deck === 'institutions'
-            ? institutionsTitle
-            : room.deck === 'architecture'
-              ? architectureTitle
-              : 'Деньги. Рынок. Вы.';
+    const title = lectureTitles[room.deck ?? 'literacy'];
     const submitted = room.myVote !== null;
     const survey = question ? isPortraitQuestion(question.id) : false;
     const results = room.revealed && !survey;
