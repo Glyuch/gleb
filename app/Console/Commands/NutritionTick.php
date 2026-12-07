@@ -57,10 +57,9 @@ class NutritionTick extends Command
 
     private function tick(CarbonImmutable $now): void
     {
-        // Персональный тик каждого активного профиля: свои окна/фаза/настройки,
-        // отправка строго в его main_chat_id, ключи sent_events с префиксом p{id}.
         $profiles = NutritionProfile::query()
             ->where('status', 'active')
+            ->orWhere(fn ($query) => $query->where('status', 'onboarding')->where('settings->meal_reminders_enabled', true))
             ->orderBy('id')
             ->get();
 
@@ -95,34 +94,9 @@ class NutritionTick extends Command
 
         $d = $now->format('Y-m-d');
 
-        // Guard: профилю без main_chat_id слать некуда — пропускаем.
-        // В бою — once-лог раз в день, чтобы не засорять журнал.
-        if (blank($profile->main_chat_id)) {
-            if ($this->dryRun) {
-                $this->line("[{$profile->name}] пропуск: не задан main_chat_id");
-                $this->line('');
-            } else {
-                NutritionSentEvent::once("p{$profile->id}:{$d}:no-chat", function () use ($profile) {
-                    Log::info('nutrition: tick skipped profile without main_chat_id', ['profile_id' => $profile->id]);
-                });
-            }
-
-            return;
-        }
-
-        // Guard: анкета завершена (status=active), но программа ещё не запущена
-        // кнопкой «Начать программу» (program_started_on=null). До старта тик
-        // не должен слать приветствие/напоминания/метрики/саммари.
-        if ($profile->program_started_on === null) {
-            if ($this->dryRun) {
-                $this->line("[{$profile->name}] пропуск: программа не начата");
-                $this->line('');
-            } else {
-                NutritionSentEvent::once("p{$profile->id}:{$d}:not-started", function () use ($profile) {
-                    Log::info('nutrition: tick skipped profile before program start', ['profile_id' => $profile->id]);
-                });
-            }
-
+        $runProgram = $profile->status === 'active' && $this->programReady($profile, $d);
+        $sendMealReminders = $profile->setting('meal_reminders_enabled', $runProgram) === true;
+        if (! $runProgram && ! $sendMealReminders) {
             return;
         }
 
@@ -145,7 +119,7 @@ class NutritionTick extends Command
             ->addMinutes(30);
 
         // 2. Взвешивание (чт/вс; в maintenance — только вс) и приветствие с планом дня.
-        if ($now->greaterThanOrEqualTo($greetingTime)) {
+        if ($runProgram && $now->greaterThanOrEqualTo($greetingTime)) {
             $weightDay = $phase === 'maintenance'
                 ? $now->isSunday()
                 : ($now->isThursday() || $now->isSunday());
@@ -159,72 +133,12 @@ class NutritionTick extends Command
             $this->fire($profile, "{$d}:greeting", $greeting, fn () => $tg->send($greeting, null, 'greeting', $chat));
         }
 
-        // 3. Слот-привязанные напоминания по каждому pending-приёму.
-        // Ключи содержат ВРЕМЯ слота (H:i), поэтому сдвиг окна регенерирует
-        // напоминания: старые ключи израсходованы, новое время окна даёт новые.
-        // markMissed уже отработал выше — помеченные missed сюда не попадут.
-        $lead = (int) config('nutrition.reminders.lead_minutes', 30);
-        $step = max(1, (int) config('nutrition.reminders.nudge_interval', 30));
-        $missedAfter = (int) config('nutrition.reminders.missed_after', 90);
+        if ($sendMealReminders && $profile->telegram_user_id > 0) {
+            $this->sendMealReminders($profile, $tg, $now);
+        }
 
-        $meals = NutritionMeal::query()
-            ->where('profile_id', $profile->id)
-            ->whereDate('date', $d)
-            ->get()
-            ->keyBy('type');
-
-        foreach (MealPlan::TYPES as $type) {
-            $meal = $meals[$type] ?? null;
-            if ($meal === null || $meal->status !== 'pending') {
-                continue;
-            }
-            if ($meal->window_start === null || $meal->window_end === null) {
-                continue;
-            }
-
-            // Наивное окно из БД (app.timezone) переинтерпретируем в поясе профиля,
-            // чтобы сравнения со $now (местное время профиля) были верны и для
-            // не-московских поясов. Для Europe/Moscow результат идентичен прежнему.
-            $ws = CarbonImmutable::parse($meal->window_start->format('Y-m-d H:i:s'), $profile->tz());
-            $we = CarbonImmutable::parse($meal->window_end->format('Y-m-d H:i:s'), $profile->tz());
-
-            // (1) Пре-напоминание: [ws-lead, ws). Только в фазе программы.
-            if ($phase !== 'maintenance'
-                && $now->greaterThanOrEqualTo($ws->copy()->subMinutes($lead))
-                && $now->lessThan($ws)) {
-                $pretext = Address::ensure($profile, 'Через полчаса '.MealPlan::LABELS[$type].' 🙌🏼 Окно '
-                    .$ws->format('H:i').'–'.$we->format('H:i'));
-                $this->fire($profile, "{$d}:pre:{$type}:{$ws->format('H:i')}", $pretext,
-                    fn () => $tg->send($pretext, null, 'reminder', $chat));
-            }
-
-            // (2) Активный 30-мин слот от ws: максимальный s <= now при now < s+step.
-            // Только текущее ведро — пропущенные слоты пачкой не бэкфиллим.
-            $sinceWs = (int) floor($ws->floatDiffInMinutes($now, false));
-            if ($sinceWs < 0) {
-                continue;
-            }
-            $slot = $ws->copy()->addMinutes(intdiv($sinceWs, $step) * $step);
-
-            // Слот жив, пока приём не ушёл бы в missed (окно + грейс до missed).
-            if ($slot->greaterThan($we->copy()->addMinutes($missedAfter))) {
-                continue;
-            }
-            $slotKey = "{$d}:meal:{$type}:{$slot->format('H:i')}";
-
-            if ($slot->equalTo($ws)) {
-                // Старт окна: полное напоминание с составом + кнопки.
-                $text = Address::ensure($profile, '⏰ '.MealPlan::LABELS[$type].' '
-                    .$ws->format('H:i').'–'.$we->format('H:i')
-                    .'. '.MealPlan::COMPOSITION[$type]);
-                $this->fire($profile, $slotKey, $text, fn () => $tg->send($text, $this->mealButtons($type), 'reminder', $chat));
-            } elseif ($phase !== 'maintenance' && $now->lessThanOrEqualTo($we)) {
-                // Надж «поели?» — только пока окно ещё открыто (now <= window_end).
-                // После конца окна в grace-период до missed больше НЕ пингуем, чтобы
-                // не спамить (окна могут наслаиваться). В maintenance — всегда молчим.
-                $ntext = Address::ensure($profile, 'Поели '.mb_strtolower(MealPlan::LABELS[$type]).'? ☺️');
-                $this->fire($profile, $slotKey, $ntext, fn () => $tg->send($ntext, $this->mealButtons($type), 'followup', $chat));
-            }
+        if (! $runProgram) {
+            return;
         }
 
         // 4. Запрос метрик вечером.
@@ -277,6 +191,120 @@ class NutritionTick extends Command
                     $tg->send($gtext, null, 'graduation', $chat);
                     $profile->update(['phase' => 'maintenance']);
                 });
+            }
+        }
+    }
+
+    private function programReady(NutritionProfile $profile, string $d): bool
+    {
+        // Guard: профилю без main_chat_id слать некуда — пропускаем.
+        // В бою — once-лог раз в день, чтобы не засорять журнал.
+        if (blank($profile->main_chat_id)) {
+            if ($this->dryRun) {
+                $this->line("[{$profile->name}] пропуск: не задан main_chat_id");
+                $this->line('');
+            } else {
+                NutritionSentEvent::once("p{$profile->id}:{$d}:no-chat", function () use ($profile) {
+                    Log::info('nutrition: tick skipped profile without main_chat_id', ['profile_id' => $profile->id]);
+                });
+            }
+
+            return false;
+        }
+
+        // Guard: анкета завершена (status=active), но программа ещё не запущена
+        // кнопкой «Начать программу» (program_started_on=null). До старта тик
+        // не должен слать приветствие/напоминания/метрики/саммари.
+        if ($profile->program_started_on === null) {
+            if ($this->dryRun) {
+                $this->line("[{$profile->name}] пропуск: программа не начата");
+                $this->line('');
+            } else {
+                NutritionSentEvent::once("p{$profile->id}:{$d}:not-started", function () use ($profile) {
+                    Log::info('nutrition: tick skipped profile before program start', ['profile_id' => $profile->id]);
+                });
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private function sendMealReminders(NutritionProfile $profile, TelegramClient $tg, CarbonImmutable $now): void
+    {
+        $privateChat = $profile->telegram_user_id;
+        $phase = (string) $profile->phase;
+        $d = $now->format('Y-m-d');
+        if ($this->dryRun) {
+            $this->line("Напоминания о приёмах для {$profile->name} идут в личку.");
+        }
+
+        // Слот-привязанные напоминания по каждому pending-приёму.
+        // Ключи содержат ВРЕМЯ слота (H:i), поэтому сдвиг окна регенерирует
+        // напоминания: старые ключи израсходованы, новое время окна даёт новые.
+        // markMissed уже отработал выше — помеченные missed сюда не попадут.
+        $lead = (int) config('nutrition.reminders.lead_minutes', 30);
+        $step = max(1, (int) config('nutrition.reminders.nudge_interval', 30));
+        $missedAfter = (int) config('nutrition.reminders.missed_after', 90);
+
+        $meals = NutritionMeal::query()
+            ->where('profile_id', $profile->id)
+            ->whereDate('date', $d)
+            ->get()
+            ->keyBy('type');
+
+        foreach (MealPlan::TYPES as $type) {
+            $meal = $meals[$type] ?? null;
+            if ($meal === null || $meal->status !== 'pending') {
+                continue;
+            }
+            if ($meal->window_start === null || $meal->window_end === null) {
+                continue;
+            }
+
+            // Наивное окно из БД (app.timezone) переинтерпретируем в поясе профиля,
+            // чтобы сравнения со $now (местное время профиля) были верны и для
+            // не-московских поясов. Для Europe/Moscow результат идентичен прежнему.
+            $ws = CarbonImmutable::parse($meal->window_start->format('Y-m-d H:i:s'), $profile->tz());
+            $we = CarbonImmutable::parse($meal->window_end->format('Y-m-d H:i:s'), $profile->tz());
+
+            // (1) Пре-напоминание: [ws-lead, ws). Только в фазе программы.
+            if ($phase !== 'maintenance'
+                && $now->greaterThanOrEqualTo($ws->copy()->subMinutes($lead))
+                && $now->lessThan($ws)) {
+                $pretext = Address::ensure($profile, 'Через полчаса '.MealPlan::LABELS[$type].' 🙌🏼 Окно '
+                    .$ws->format('H:i').'–'.$we->format('H:i'));
+                $this->fire($profile, "{$d}:pre:{$type}:{$ws->format('H:i')}", $pretext,
+                    fn () => $tg->send($pretext, null, 'reminder', $privateChat));
+            }
+
+            // (2) Активный 30-мин слот от ws: максимальный s <= now при now < s+step.
+            // Только текущее ведро — пропущенные слоты пачкой не бэкфиллим.
+            $sinceWs = (int) floor($ws->floatDiffInMinutes($now, false));
+            if ($sinceWs < 0) {
+                continue;
+            }
+            $slot = $ws->copy()->addMinutes(intdiv($sinceWs, $step) * $step);
+
+            // Слот жив, пока приём не ушёл бы в missed (окно + грейс до missed).
+            if ($slot->greaterThan($we->copy()->addMinutes($missedAfter))) {
+                continue;
+            }
+            $slotKey = "{$d}:meal:{$type}:{$slot->format('H:i')}";
+
+            if ($slot->equalTo($ws)) {
+                // Старт окна: полное напоминание с составом + кнопки.
+                $text = Address::ensure($profile, '⏰ '.MealPlan::LABELS[$type].' '
+                    .$ws->format('H:i').'–'.$we->format('H:i')
+                    .'. '.MealPlan::COMPOSITION[$type]);
+                $this->fire($profile, $slotKey, $text, fn () => $tg->send($text, $this->mealButtons($type), 'reminder', $privateChat));
+            } elseif ($phase !== 'maintenance' && $now->lessThanOrEqualTo($we)) {
+                // Надж «поели?» — только пока окно ещё открыто (now <= window_end).
+                // После конца окна в grace-период до missed больше НЕ пингуем, чтобы
+                // не спамить (окна могут наслаиваться). В maintenance — всегда молчим.
+                $ntext = Address::ensure($profile, 'Поели '.mb_strtolower(MealPlan::LABELS[$type]).'? ☺️');
+                $this->fire($profile, $slotKey, $ntext, fn () => $tg->send($ntext, $this->mealButtons($type), 'followup', $privateChat));
             }
         }
     }

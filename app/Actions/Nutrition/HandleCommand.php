@@ -30,6 +30,7 @@ class HandleCommand
         // Любая команда выводит из режима ожидания значения настройки, времени приёма, пояса и имени.
         $profile->clearWaiting('setting');
         $profile->clearWaiting('meal_time');
+        $profile->clearWaiting('meal_time_chat');
         $profile->clearWaiting('timezone');
         $profile->clearWaiting('name');
 

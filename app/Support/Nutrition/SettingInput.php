@@ -80,21 +80,25 @@ class SettingInput
      *
      * @param  array<string, mixed>  $update
      */
-    private static function interceptMealTime(array $update, NutritionProfile $profile): bool
+    public static function interceptMealTime(array $update, NutritionProfile $profile): bool
     {
         $type = $profile->waiting('meal_time');
         if (! is_string($type) || ! in_array($type, MealPlan::TYPES, true)) {
             return false;
         }
 
-        if (self::lastOutKind($profile) !== 'meal_time_request') {
-            $profile->clearWaiting('meal_time');
+        $chatId = Tg::chatId($update);
+        $requestChat = $profile->waiting('meal_time_chat');
+        if (is_int($requestChat) && $requestChat !== $chatId) {
+            return false;
+        }
+        if (self::lastOutKind($profile, is_int($requestChat) ? $requestChat : null) !== 'meal_time_request') {
+            self::clearMealTime($profile);
 
             return false;
         }
 
         $tg = app(TelegramClient::class);
-        $chatId = Tg::chatId($update);
         $text = trim((string) ($update['message']['text'] ?? ''));
 
         if (! preg_match('/^(\d{1,2}):(\d{2})$/', $text, $m)) {
@@ -123,7 +127,7 @@ class SettingInput
 
         // Уже отмеченный приём не перезаписываем (иначе затрём eaten_at/фото/фидбек).
         if ($meal !== null && $meal->status === 'eaten') {
-            $profile->clearWaiting('meal_time');
+            self::clearMealTime($profile);
             $tg->send(MealPlan::LABELS[$type].' уже отмечен 👌🏻', chatId: $chatId);
 
             return true;
@@ -133,7 +137,7 @@ class SettingInput
             Planner::markEaten($profile, $meal, $now->setTime($hours, $minutes), null, null);
         }
 
-        $profile->clearWaiting('meal_time');
+        self::clearMealTime($profile);
 
         $reply = 'Записал '.MealPlan::LABELS[$type].' в '.sprintf('%02d:%02d', $hours, $minutes).' 👌🏻';
         $tail = MealLogger::windowsTail($profile, $now);
@@ -144,6 +148,12 @@ class SettingInput
         $tg->send($reply, chatId: $chatId);
 
         return true;
+    }
+
+    private static function clearMealTime(NutritionProfile $profile): void
+    {
+        $profile->clearWaiting('meal_time');
+        $profile->clearWaiting('meal_time_chat');
     }
 
     /**
@@ -395,12 +405,13 @@ class SettingInput
     /**
      * Последний kind исходящего сообщения именно этого профиля (staleness-guard).
      */
-    private static function lastOutKind(NutritionProfile $profile): ?string
+    private static function lastOutKind(NutritionProfile $profile, ?int $chatId = null): ?string
     {
         return NutritionMessage::query()
             ->where('profile_id', $profile->id)
             ->where('direction', 'out')
             ->outsideConversation()
+            ->when($chatId !== null, fn ($query) => $query->where('meta->chat_id', $chatId))
             ->orderByDesc('id')
             ->value('kind');
     }

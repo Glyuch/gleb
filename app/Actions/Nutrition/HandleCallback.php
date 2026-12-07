@@ -237,6 +237,7 @@ class HandleCallback
         }
 
         $profile->setWaiting('meal_time', $type);
+        $profile->setWaiting('meal_time_chat', $chatId);
         // Взаимоисключаем с ожиданием настройки.
         $profile->clearWaiting('setting');
 

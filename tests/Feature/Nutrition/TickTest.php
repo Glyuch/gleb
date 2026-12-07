@@ -333,10 +333,11 @@ it('runs the Sunday checkup at 20:05 and stores pending adjustments', function (
         && $request['model'] === 'gpt-6.2-sol');
 });
 
-it('routes each active profile reminders and topics to its own chat', function () {
+it('delivers meal reminders privately and keeps the program greeting in the main chat', function () {
     $this->travelTo(CarbonImmutable::create(2026, 7, 16, 13, 0, 0, 'Europe/Moscow'));
 
-    $a = $this->profile; // admin, чат 123
+    $a = $this->profile;
+    $a->update(['main_chat_id' => -100500]);
     $b = nutritionProfile(['telegram_user_id' => 222, 'is_admin' => false, 'main_chat_id' => 222]);
 
     // Обоим — свои приёмы; завтрак eaten, обед с РАЗНЫМИ окнами.
@@ -358,7 +359,8 @@ it('routes each active profile reminders and topics to its own chat', function (
         && str_contains((string) ($req->data()['text'] ?? ''), 'Правило тарелки'));
 
     // Обед A (13:00) ушёл в чат A и НЕ утёк в чат B.
-    expect($reminderTo(123))->toHaveCount(1)
+    expect($reminderTo($a->telegram_user_id))->toHaveCount(1)
+        ->and($reminderTo(-100500))->toBeEmpty()
         ->and($reminderTo(222))->toBeEmpty();
 
     // Событие обеда есть только у A; у B обед в 16:00 ещё не наступил.
@@ -369,7 +371,7 @@ it('routes each active profile reminders and topics to its own chat', function (
     $greetingTo = fn (int $chat) => Http::recorded(fn ($req) => str_contains($req->url(), 'sendMessage')
         && ($req->data()['chat_id'] ?? null) === $chat
         && str_contains((string) ($req->data()['text'] ?? ''), 'План на сегодня'));
-    expect($greetingTo(123))->toHaveCount(1)
+    expect($greetingTo(-100500))->toHaveCount(1)
         ->and($greetingTo(222))->toHaveCount(1);
 });
 
@@ -579,4 +581,51 @@ it('addresses the client by name in the morning greeting', function () {
     expect($greeting)->not->toBeNull()
         ->and($greeting)->toStartWith('Глеб,')
         ->and($greeting)->toContain('План на сегодня');
+});
+
+it('sends opted-in meal reminders to the private chat while the owner is still onboarding', function () {
+    $this->travelTo(CarbonImmutable::create(2026, 7, 16, 7, 5, 0, 'Europe/Moscow'));
+    $this->profile->update([
+        'status' => 'onboarding', 'program_started_on' => null, 'main_chat_id' => -100500,
+        'settings' => ['meal_reminders_enabled' => true],
+    ]);
+    $other = nutritionProfile([
+        'telegram_user_id' => 222, 'status' => 'onboarding', 'is_admin' => false, 'program_started_on' => null, 'main_chat_id' => -100500,
+    ]);
+
+    $this->artisan('nutrition:tick', ['--at' => '2026-07-16 07:05'])
+        ->expectsOutputToContain('идут в личку')->assertExitCode(0);
+    Http::assertNothingSent();
+
+    $this->artisan('nutrition:tick')->assertExitCode(0);
+    $this->travelTo(CarbonImmutable::create(2026, 7, 16, 7, 30, 0, 'Europe/Moscow'));
+    $this->artisan('nutrition:tick')->assertExitCode(0);
+    $this->artisan('nutrition:tick')->assertExitCode(0);
+    $this->travel(30)->minutes();
+    $this->artisan('nutrition:tick')->assertExitCode(0);
+
+    expect(NutritionMessage::query()->where('direction', 'out')->pluck('kind')->all())->toBe(['reminder', 'reminder', 'followup'])
+        ->and(NutritionMessage::query()->where('direction', 'out')->get()->pluck('meta.chat_id')->unique()->all())->toBe([$this->profile->telegram_user_id])
+        ->and(NutritionMeal::query()->where('profile_id', $other->id)->count())->toBe(0)
+        ->and($this->profile->refresh()->program_started_on)->toBeNull()
+        ->and($this->profile->status)->toBe('onboarding');
+});
+
+it('accepts an earlier meal time in the private chat while onboarding and ignores the time from the group', function () {
+    $this->travelTo(CarbonImmutable::create(2026, 7, 16, 8, 0, 0, 'Europe/Moscow'));
+    $this->profile->update([
+        'status' => 'onboarding', 'program_started_on' => null, 'main_chat_id' => -100500,
+        'settings' => ['meal_reminders_enabled' => true],
+    ]);
+    $privateChat = $this->profile->telegram_user_id;
+    $this->artisan('nutrition:tick')->assertExitCode(0);
+    $meal = NutritionMeal::query()->where('profile_id', $this->profile->id)->where('type', 'breakfast')->sole();
+
+    conversationCallback($privateChat, $privateChat, 'atepast:breakfast');
+    conversationMessage($privateChat, -100500, 101, ['text' => '07:35']);
+    expect($meal->refresh()->status)->toBe('pending');
+
+    conversationMessage($privateChat, $privateChat, 102, ['text' => '07:40']);
+    expect($meal->refresh()->status)->toBe('eaten')
+        ->and($meal->eaten_at->format('H:i'))->toBe('07:40');
 });

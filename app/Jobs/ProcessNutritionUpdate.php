@@ -15,6 +15,7 @@ use App\Models\NutritionInvite;
 use App\Models\NutritionMessage;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\ProfileContext;
+use App\Support\Nutrition\SettingInput;
 use App\Support\Nutrition\TelegramClient;
 use App\Support\Nutrition\Tg;
 use Carbon\CarbonImmutable;
@@ -345,7 +346,11 @@ class ProcessNutritionUpdate implements ShouldQueue
         }
 
         $message = $update['message'] ?? [];
+        $mealTimeChat = $profile->waiting('meal_time_chat');
+        $text = trim((string) ($message['text'] ?? ''));
         if (app(HandlePersonalNotes::class)->handle($profile, $incoming, $message)
+            || (is_int($mealTimeChat) && $mealTimeChat === Tg::chatId($update) && $text !== '' && ! str_starts_with($text, '/')
+                && SettingInput::interceptMealTime($update, $profile))
             || app(HandleConversation::class)->handle($profile, $incoming, $message)) {
             return;
         }
