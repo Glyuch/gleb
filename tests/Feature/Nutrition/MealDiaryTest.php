@@ -348,3 +348,60 @@ it('can attach a later photo by replying to the original text that recorded a sn
         ->and($entry->refresh()->eaten_timestamp)->toBe($timestamp)
         ->and(array_column($entry->composition, 'name'))->toBe(['Яблоко', 'Салат']);
 });
+
+it('suggests a late breakfast and adds the next photo to that breakfast without changing its time', function () {
+    config(['nutrition.photo_diary' => true, 'nutrition.bot_token' => '777:test', 'nutrition.openai_key' => 'test']);
+    $this->travelTo(CarbonImmutable::parse('2026-12-07 09:22:00', 'Europe/Moscow'));
+    $profile = nutritionProfile(['telegram_user_id' => 101, 'main_chat_id' => -100500]);
+    Planner::ensureDay($profile, $profile->now());
+    NutritionMeal::query()->where('type', 'breakfast')->update([
+        'window_start' => '2026-12-07 07:30:00', 'window_end' => '2026-12-07 08:30:00',
+    ]);
+    Queue::fake();
+    fakeDiaryRequests();
+
+    diaryPhoto(101, -100500, 6400);
+    $first = NutritionMealDraft::query()->sole();
+    expect($first->target_type)->toBe('breakfast')->and($first->target_explicit)->toBeFalse();
+    analyzeDiaryDraft($first);
+    diaryCallback(101, -100500, $first->refresh(), 'ok');
+    $entry = NutritionMealEntry::query()->sole();
+
+    $this->travel(8)->minutes();
+    diaryPhoto(101, -100500, 6401);
+    $second = NutritionMealDraft::query()->latest('id')->firstOrFail();
+    expect($second->target_entry_id)->toBe($entry->id)->and($second->target_explicit)->toBeFalse();
+    analyzeDiaryDraft($second);
+    diaryCallback(101, -100500, $second->refresh(), 'ok');
+
+    expect(NutritionMealEntry::query()->count())->toBe(1)
+        ->and($entry->photos()->count())->toBe(2)
+        ->and($entry->eatenAt($profile->tz())->format('H:i'))->toBe('09:22');
+});
+
+it('uses the meal order before lunch and asks when no meal is plausible', function () {
+    config(['nutrition.photo_diary' => true, 'nutrition.bot_token' => '777:test', 'nutrition.openai_key' => 'test']);
+    $this->travelTo(CarbonImmutable::parse('2026-12-07 10:49:00', 'Europe/Moscow'));
+    $profile = nutritionProfile(['telegram_user_id' => 101, 'main_chat_id' => -100500]);
+    Planner::ensureDay($profile, $profile->now());
+    NutritionMeal::query()->where('type', 'breakfast')->update([
+        'window_start' => '2026-12-07 09:30:00', 'window_end' => '2026-12-07 10:30:00',
+    ]);
+    NutritionMeal::query()->where('type', 'lunch')->update(['window_start' => '2026-12-07 11:00:00']);
+    Queue::fake();
+    fakeDiaryRequests();
+
+    diaryPhoto(101, -100500, 6410);
+    expect(NutritionMealDraft::query()->sole()->target_type)->toBe('breakfast');
+
+    $this->travelTo(CarbonImmutable::parse('2026-12-07 04:00:00', 'Europe/Moscow'));
+    diaryPhoto(101, -100500, 6411);
+    $unassigned = NutritionMealDraft::query()->latest('id')->firstOrFail();
+    analyzeDiaryDraft($unassigned);
+    diaryCallback(101, -100500, $unassigned->refresh(), 'ok');
+
+    expect($unassigned->refresh()->target_type)->toBeNull()
+        ->and(NutritionMealEntry::query()->count())->toBe(0);
+    Http::assertSent(fn ($request) => str_contains($request['text'] ?? '', 'выбери приём')
+        && ! str_contains(json_encode($request['reply_markup']), ':ok:'));
+});

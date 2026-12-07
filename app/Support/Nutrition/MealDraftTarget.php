@@ -98,7 +98,8 @@ class MealDraftTarget
             $draft->eaten_timestamp = CarbonImmutable::parse($date.' '.$reference->format('H:i:s'), $profile->tz())->timestamp;
         }
 
-        if (preg_match('/(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/', $text, $time)) {
+        $hasTime = preg_match('/(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/', $text, $time) === 1;
+        if ($hasTime) {
             $draft->eaten_timestamp = ($date === null ? $reference : CarbonImmutable::parse($date, $profile->tz()))
                 ->setTime((int) $time[1], (int) $time[2])->timestamp;
         }
@@ -111,7 +112,8 @@ class MealDraftTarget
 
         if ($type === null) {
             if (! $draft->target_explicit) {
-                self::suggestSlot($draft, $profile, $reference);
+                $at = CarbonImmutable::createFromTimestampUTC($draft->eaten_timestamp)->setTimezone($profile->tz());
+                self::suggest($draft, $profile, $at, includeRecentEntry: $date === null && ! $hasTime);
             }
 
             return;
@@ -208,17 +210,66 @@ class MealDraftTarget
         return $row['entry_id'] !== null ? 'e'.$row['entry_id'] : 's'.$row['planned_meal_id'];
     }
 
-    private static function suggestSlot(NutritionMealDraft $draft, NutritionProfile $profile, CarbonImmutable $at): void
+    public static function suggest(NutritionMealDraft $draft, NutritionProfile $profile, CarbonImmutable $at, bool $includeRecentEntry = false): void
     {
+        $draft->fill([
+            'target_type' => null, 'target_entry_id' => null, 'target_planned_meal_id' => null, 'target_version' => null,
+        ]);
+
         Planner::ensureDay($profile, $at);
         $wallTime = $at->format('Y-m-d H:i:s');
-        $slots = NutritionMeal::query()->where('profile_id', $profile->id)->whereDate('date', $at->toDateString())
-            ->whereIn('status', ['pending', 'missed'])->where('window_start', '<=', $wallTime)
-            ->where('window_end', '>=', $wallTime)->limit(2)->get();
+        $slots = NutritionMeal::query()->where('profile_id', $profile->id)
+            ->whereDate('date', $at->toDateString())->get()->keyBy('type');
+        $ordered = collect(MealPlan::TYPES)->map(fn (string $type) => $slots->get($type));
+        $lastEatenIndex = $ordered->filter(fn (NutritionMeal $slot) => $slot->status === 'eaten')->keys()->last();
+        $remaining = $ordered->filter(fn (NutritionMeal $slot, int $index) => ($lastEatenIndex === null || $index > $lastEatenIndex)
+            && in_array($slot->status, ['pending', 'missed'], true));
+        $inWindow = $remaining->filter(fn (NutritionMeal $slot) => $slot->window_start->format('Y-m-d H:i:s') <= $wallTime
+            && $slot->window_end->format('Y-m-d H:i:s') >= $wallTime);
 
-        if ($slots->count() === 1) {
-            $draft->target_planned_meal_id = $slots[0]->id;
-            $draft->target_type = $slots[0]->type;
+        if ($inWindow->count() > 1) {
+            return;
         }
+
+        $slot = $inWindow->first();
+        if ($slot === null && $includeRecentEntry && self::suggestRecentEntry($draft, $profile, $at, $remaining)) {
+            return;
+        }
+
+        $slot ??= $remaining->filter(fn (NutritionMeal $candidate) => $candidate->window_end->format('Y-m-d H:i:s') < $wallTime
+            && $candidate->window_end->format('Y-m-d H:i:s') >= $at->subMinutes(60)->format('Y-m-d H:i:s'))
+            ->sortByDesc('window_end')->first();
+        if ($slot !== null) {
+            $draft->fill(['target_planned_meal_id' => $slot->id, 'target_type' => $slot->type]);
+        }
+    }
+
+    private static function suggestRecentEntry(NutritionMealDraft $draft, NutritionProfile $profile, CarbonImmutable $at, Collection $remaining): bool
+    {
+        $confirmed = NutritionMealDraft::query()->where('profile_id', $profile->id)->where('chat_id', $draft->chat_id)
+            ->where('state', 'confirmed')->whereBetween('updated_at', [
+                $at->subMinutes(20)->setTimezone(config('app.timezone'))->format('Y-m-d H:i:s'),
+                $at->setTimezone(config('app.timezone'))->format('Y-m-d H:i:s'),
+            ])->select('entry_id');
+        $entries = MealDiary::entries($profile)->whereIn('id', $confirmed)
+            ->whereDate('meal_date', $at->toDateString())->where('eaten_timestamp', '<=', $at->timestamp)
+            ->limit(2)->get();
+        if ($entries->count() !== 1) {
+            return false;
+        }
+        $entry = $entries->first();
+        $eaten = $entry->eatenAt($profile->tz())->format('Y-m-d H:i:s');
+        $wallTime = $at->format('Y-m-d H:i:s');
+        if ($remaining->contains(fn (NutritionMeal $slot) => $slot->window_start->format('Y-m-d H:i:s') > $eaten
+            && $slot->window_start->format('Y-m-d H:i:s') <= $wallTime)) {
+            return false;
+        }
+
+        $draft->fill([
+            'target_entry_id' => $entry->id, 'target_planned_meal_id' => $entry->planned_meal_id,
+            'target_version' => $entry->version, 'target_type' => $entry->type,
+        ]);
+
+        return true;
     }
 }

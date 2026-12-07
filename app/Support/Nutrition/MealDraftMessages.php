@@ -23,7 +23,8 @@ class MealDraftMessages
             $entry !== null => 'добавление к записи «'.MealDiary::label($entry->type).'» '.$entry->eatenAt($profile->tz())->format('d.m H:i'),
             $slot?->status === 'eaten' => 'добавление к записи «'.MealDiary::label($slot->type).'» '.$slot->date->format('d.m').' '.$slot->eaten_at?->format('H:i'),
             $slot !== null => MealDiary::label($slot->type).' · '.$at->format('d.m H:i'),
-            $needsTarget => 'выбор записи «'.MealDiary::label($draft->target_type).'»',
+            $needsTarget && $draft->target_type !== null => 'выбор записи «'.MealDiary::label($draft->target_type).'»',
+            $needsTarget => 'выбери приём · '.$at->format('d.m H:i'),
             $draft->target_type === MealDiary::EXTRA_SNACK => 'перекус вне плана · '.$at->format('d.m H:i'),
             default => 'новый приём · '.$at->format('d.m H:i'),
         };
@@ -74,7 +75,7 @@ class MealDraftMessages
                 $label = $row['label'].' · '.substr($row['date'], 5).($row['time'] !== null ? ' '.$row['time'] : '');
                 $buttons[] = [$this->button($draft, $label, 'set', MealDraftTarget::code($row))];
             }
-            if (! $needsTarget) {
+            if (! $needsTarget || $draft->target_type === null) {
                 $date = $draft->target_date?->toDateString() ?? $at->toDateString();
                 foreach (NutritionMeal::query()->where('profile_id', $profile->id)->whereDate('date', $date)
                     ->whereIn('status', ['pending', 'missed', 'skipped'])->orderBy('window_start')->get() as $candidate) {
@@ -106,8 +107,7 @@ class MealDraftMessages
 
     public static function needsTarget(NutritionMealDraft $draft): bool
     {
-        return $draft->target_explicit && $draft->target_entry_id === null && $draft->target_planned_meal_id === null
-            && $draft->target_type !== null
+        return $draft->target_entry_id === null && $draft->target_planned_meal_id === null
             && ($draft->target_addition || ! in_array($draft->target_type, ['extra', MealDiary::EXTRA_SNACK], true));
     }
 
