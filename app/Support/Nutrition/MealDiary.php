@@ -86,10 +86,15 @@ class MealDiary
         return $type === self::EXTRA_SNACK ? 'Перекус вне плана' : (MealPlan::LABELS[$type] ?? 'Приём вне плана');
     }
 
-    public static function describe(array $items): string
+    public static function describe(array $items, bool $includePreparation = false): string
     {
-        return implode(', ', array_map(function (array $item): string {
-            return $item['name'].(filled($item['portion'] ?? null) ? ' ('.$item['portion'].')' : '');
+        return implode(', ', array_map(function (array $item) use ($includePreparation): string {
+            $details = array_filter([
+                $item['portion'] ?? null,
+                $includePreparation ? ($item['preparation'] ?? null) : null,
+            ], filled(...));
+
+            return $item['name'].($details !== [] ? ' ('.implode(', ', $details).')' : '');
         }, $items));
     }
 

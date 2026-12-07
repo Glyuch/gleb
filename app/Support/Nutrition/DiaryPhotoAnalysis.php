@@ -68,7 +68,7 @@ class DiaryPhotoAnalysis
     {
         $example = MealPlan::COMPOSITION[$entry->type] ?? 'Оцени разнообразие и состав отправленного приёма';
         $raw = OpenAI::text(
-            'Дай короткую обратную связь по подтверждённому списку. Предложи одно конкретное улучшение, если уместно. Не выдавай порции и калории за известные, если их не прислали. Верни только JSON {"feedback":"короткий ответ","score":8,"composition_ok":true,"forbidden":[],"comment":"заметка"}. Схема приёма: '.$example.'. Состав: '.MealDiary::describe($entry->composition),
+            'Дай короткую обратную связь по подтверждённому списку. Предложи одно конкретное улучшение, если уместно. Не выдавай порции и калории за известные, если их не прислали. Верни только JSON {"feedback":"короткий ответ","score":8,"composition_ok":true,"forbidden":[],"comment":"заметка"}. Схема приёма: '.$example.'. Состав: '.MealDiary::describe($entry->composition, includePreparation: true),
             (string) config('nutrition.models.fast'),
             450,
             instructions: 'Ты даёшь обратную связь по составу приёма пищи. Ответь по-русски, без медицинских выводов.',

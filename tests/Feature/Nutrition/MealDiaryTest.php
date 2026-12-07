@@ -141,7 +141,7 @@ function fakeDiaryRequests(string $kind = 'food'): void
                 $foods = $count === 2 ? ['Гречка', 'Курица'] : ['Салат'];
                 $payload = ['frames' => array_map(fn (string $food) => ['kind' => 'food', 'items' => [['name' => $food]], 'question' => null], $foods)];
             } elseif ($kind === 'uncertain' && str_contains($prompt, 'Это груша')) {
-                $payload = ['items' => [['name' => 'Печенье'], ['name' => 'Груша']]];
+                $payload = ['items' => [['name' => 'Печенье'], ['name' => 'Груша', 'preparation' => 'свежая']]];
             } elseif (str_contains($prompt, 'только огурец')) {
                 $payload = ['items' => [['name' => 'Огурец']]];
             } elseif (str_contains($prompt, 'Поправь список')) {
@@ -523,13 +523,13 @@ it('applies a clarification to the photo being edited when another draft is open
     $second = NutritionMealDraft::query()->latest('id')->firstOrFail();
     analyzeDiaryDraft($second);
     diaryCallback(101, -100500, $second->refresh(), 'edit');
-    diaryText(101, -100500, 'Это груша', messageId: 6454);
-    diaryText(101, -100500, 'Это груша', messageId: 6454);
+    diaryText(101, -100500, 'Это груша, свежая', messageId: 6454);
+    diaryText(101, -100500, 'Это груша, свежая', messageId: 6454);
 
     $replies = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage')
         && ($request['reply_parameters']['message_id'] ?? null) === 6454);
     expect($replies)->toHaveCount(1)
-        ->and($replies->first()[0]['text'])->toContain('Уточнение учтено.', 'Груша');
+        ->and($replies->first()[0]['text'])->toContain('Уточнение учтено.', 'Груша (свежая)');
     expect(array_column($first->refresh()->proposed_items, 'name'))->toBe(['Печенье', 'Фрукт'])
         ->and(array_column($second->refresh()->proposed_items, 'name'))->toBe(['Печенье', 'Груша'])
         ->and(NutritionMealEntry::query()->count())->toBe(0);

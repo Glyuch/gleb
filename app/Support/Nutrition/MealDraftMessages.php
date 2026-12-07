@@ -38,12 +38,12 @@ class MealDraftMessages
         if ($draft->state === 'ready') {
             if ($items !== []) {
                 $lines[] = ($draft->replaces_composition || $draft->text_report_index !== null ? 'Состав: ' : 'По фото: ')
-                    .e(MealDiary::describe($items)).'.';
+                    .e(MealDiary::describe($items, includePreparation: true)).'.';
                 if (filled($draft->question)) {
                     $lines[] = e($draft->question);
                 }
                 if ($entry !== null && $entry->composition !== [] && ! $draft->replaces_composition) {
-                    $lines[] = 'После объединения: '.e(MealDiary::describe(MealDiary::merge($entry->composition, $items))).'.';
+                    $lines[] = 'После объединения: '.e(MealDiary::describe(MealDiary::merge($entry->composition, $items), includePreparation: true)).'.';
                     $existingNames = array_map(fn (array $item) => MealDiary::key($item['name']), $entry->composition);
                     $newNames = array_map(fn (array $item) => MealDiary::key($item['name']), $items);
                     if (array_intersect($existingNames, $newNames) !== []) {
