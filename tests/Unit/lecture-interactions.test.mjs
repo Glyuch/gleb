@@ -290,44 +290,74 @@ const EcosystemsInteraction = loadComponent(
     resolve(root, 'resources/js/pages/lecture/ecosystems-interactions.tsx'),
 ).default;
 
-test('Card payment distinguishes bidirectional authorisation, clearing, settlement and merchant payout', () => {
+test('Card payment keeps the full map visible as each phase highlights its routes', () => {
     const expected = [
-        ['message', 'Сообщения в обе стороны', 'резервирует 60 000 ₽'],
-        ['message', 'Данные подтверждённых операций', 'Клиринговый центр'],
-        ['money', 'Деньги на счетах банков', 'Расчётный центр'],
-        ['money', 'Деньги на счёте магазина', 'за вычетом комиссии эквайринга'],
+        ['Сообщения в обе стороны', 'auth-network', 'резервирует 60 000 ₽'],
+        [
+            'Данные подтверждённых операций',
+            'clearing-file',
+            'Клиринговый центр',
+        ],
+        ['Деньги на счетах банков', 'issuer-settlement', 'Расчётный центр'],
+        [
+            'Деньги на счёте магазина',
+            'payout',
+            'за вычетом комиссии эквайринга',
+        ],
     ];
 
-    expected.forEach(([kind, signal, detail], presentationStep) => {
+    expected.forEach(([signal, activeRoute, detail], presentationStep) => {
         const html = render(EcosystemsInteraction, {
             model: 'card-payment',
             presentationStep,
         });
-        assert.ok(html.includes('data-kind="' + kind + '"'));
+        assert.equal((html.match(/data-node=/g) ?? []).length, 8);
+        assert.equal((html.match(/data-route=/g) ?? []).length, 11);
+        assert.match(
+            html,
+            new RegExp(`data-route="${activeRoute}"[^>]+data-active="true"`),
+        );
         assert.ok(html.includes(signal));
         assert.ok(html.includes(detail));
     });
 });
 
-test('Interbank payment applies the two central bank entries before the beneficiary credit', () => {
+test('Interbank map shows every account and posts the two central bank entries before the beneficiary credit', () => {
     const expected = [
-        ['Ожидает', 'Ожидает', 'Ожидает', 'Ожидает'],
-        ['−60 000 ₽', 'Ожидает', 'Ожидает', 'Ожидает'],
-        ['−60 000 ₽', '−60 000 ₽', '+60 000 ₽', 'Ожидает'],
-        ['−60 000 ₽', '−60 000 ₽', '+60 000 ₽', '+60 000 ₽'],
+        ['client-order', []],
+        ['bank-order', ['payer-account']],
+        [
+            'central-settlement',
+            ['payer-account', 'bank-a-account', 'bank-b-account'],
+        ],
+        [
+            'client-credit',
+            [
+                'payer-account',
+                'bank-a-account',
+                'bank-b-account',
+                'supplier-account',
+            ],
+        ],
     ];
 
-    expected.forEach((entries, presentationStep) => {
+    expected.forEach(([activeRoute, posted], presentationStep) => {
         const html = render(EcosystemsInteraction, {
             model: 'interbank-payment',
             presentationStep,
         });
+        assert.equal((html.match(/data-node=/g) ?? []).length, 9);
+        assert.equal((html.match(/data-route=/g) ?? []).length, 7);
+        assert.match(
+            html,
+            new RegExp(`data-route="${activeRoute}"[^>]+data-active="true"`),
+        );
         assert.deepEqual(
             Array.from(
-                html.matchAll(/<dd>([^<]+)<\/dd>/g),
+                html.matchAll(/data-node="([^"]+)"[^>]+data-posted="true"/g),
                 (match) => match[1],
             ),
-            entries,
+            posted,
         );
     });
 });
