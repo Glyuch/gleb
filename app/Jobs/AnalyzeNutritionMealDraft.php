@@ -86,7 +86,7 @@ class AnalyzeNutritionMealDraft implements ShouldQueue
                 return $draft;
             }
 
-            $items = MealDiary::merge(...$food->pluck('items')->all());
+            $items = MealDiary::merge(...$food->pluck('items')->push($draft->proposed_items ?? [])->all());
             $draft->update([
                 'state' => 'ready',
                 'proposed_items' => $items,

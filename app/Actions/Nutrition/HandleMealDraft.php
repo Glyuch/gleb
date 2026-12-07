@@ -4,18 +4,23 @@ namespace App\Actions\Nutrition;
 
 use App\Jobs\AnalyzeNutritionMealDraft;
 use App\Jobs\EvaluateNutritionMealEntry;
+use App\Models\NutritionMeal;
 use App\Models\NutritionMealDraft;
 use App\Models\NutritionMealEntry;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\ConfirmMealDraft;
+use App\Support\Nutrition\DiaryIntent;
 use App\Support\Nutrition\DiaryPhotoAnalysis;
+use App\Support\Nutrition\DiaryTextComposition;
 use App\Support\Nutrition\MealDiary;
 use App\Support\Nutrition\MealDraftMessages;
 use App\Support\Nutrition\MealDraftTarget;
+use App\Support\Nutrition\MealPlan;
 use App\Support\Nutrition\Planner;
 use App\Support\Nutrition\TelegramClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class HandleMealDraft
@@ -34,78 +39,27 @@ class HandleMealDraft
 
         $replyId = (int) ($message['reply_to_message']['message_id'] ?? 0);
         $reply = $replyId > 0 ? MealDraftTarget::fromReply($profile, $chatId, $replyId) : null;
-        $type = MealDraftTarget::type($text);
-        $typeOnly = $type !== null && preg_match('/^\pL+[.!]?$/u', $text);
-        if ($type === MealDiary::EXTRA_SNACK && preg_match('/^(?:это\s+|внеплановый\s+|ранний\s+)*перекус[.!]?$/iu', $text)) {
-            $typeOnly = true;
-        }
-        $destination = $type !== null && (MealDraftTarget::addition($text) || $typeOnly);
-        $open = $this->drafts($profile, $chatId)->whereIn('state', NutritionMealDraft::OPEN_STATES)
-            ->latest('id')->limit(3)->get();
-        $draft = in_array($reply?->state, NutritionMealDraft::OPEN_STATES, true) ? $reply : null;
+        $open = $this->openDrafts($profile, $chatId);
+        $draft = $this->relatedDraft($open, $reply, $replyId);
 
-        if ($destination) {
-            if ($draft === null && $reply?->state === 'confirmed' && MealDraftTarget::addition($text)) {
-                $this->offerMove($reply, $profile, $replyId, $text);
-
-                return true;
-            }
-            if ($draft === null && $open->count() === 1) {
-                $draft = $open->first();
-            }
-            if ($draft !== null) {
-                $command = $text;
-                $updated = $this->change($draft, function (NutritionMealDraft $current) use ($profile, $command): void {
-                    MealDraftTarget::apply($current, $profile, $command);
-                });
-                if ($updated !== null) {
-                    $this->messages->show($updated, $profile);
-                }
-
-                return true;
-            }
-            if ($open->count() > 1) {
-                $this->telegram($profile)->send('Есть несколько фото. Ответь этой командой на нужное фото или на вопрос к нему.', chatId: $chatId);
-
-                return true;
-            }
-            if (MealDraftTarget::addition($text)) {
-                $recent = $this->drafts($profile, $chatId)->where('state', 'confirmed')
-                    ->where('updated_at', '>=', now()->subMinutes(30))->latest('id')->limit(2)->get();
-                if ($recent->count() === 1) {
-                    $this->offerMove($recent->first(), $profile, 0, $text);
-                } else {
-                    $this->telegram($profile)->send('Ответь этой командой на фото, которое хочешь переместить.', chatId: $chatId);
-                }
-
-                return true;
-            }
-
-            if ($type === MealDiary::EXTRA_SNACK && $typeOnly) {
-                $this->recordTextSnack($message, $profile, $chatId, [], 0);
-
-                return true;
-            }
-
-            return false;
+        if (MealDraftTarget::destinationCommand($text)) {
+            return $this->setDestination($profile, $chatId, $message, $reply, $replyId, $open, $draft);
         }
 
-        if ($replyId === 0 && $open->count() === 1) {
-            $only = $open->first();
-            if ($only->editing || preg_match('/^(вс[её] верно|подтверждаю|без |это |там был[аио]? |нет,)/iu', $text)) {
-                $draft = $only;
-            }
-        }
         if ($draft?->state !== 'ready') {
             return false;
         }
-
-        if (preg_match('/^(вс[её] верно|подтверждаю|верно)[.!]?$/iu', $text)) {
+        if (preg_match('/^(вс[её] верно|подтверждаю|верно)[.!]?$/iuD', $text)) {
             $this->confirm($draft, $profile, $draft->version);
 
             return true;
         }
-        if (str_ends_with($text, '?') && ! $draft->editing) {
+        if (str_ends_with($text, '?') || preg_match('/^(?:добавь|добавил|добавила|добавить|досыпал|доложил)\b/iu', $text) || (! $draft->editing && $reply === null
+            && ! preg_match('/^(без |это |там был[аио]? |нет,)/iu', $text))) {
+            return false;
+        }
+        if (! $draft->editing && $reply !== null && blank($draft->question)
+            && ! preg_match('/^(без |это |там был[аио]? |нет,)/iu', $text)) {
             return false;
         }
 
@@ -114,23 +68,205 @@ class HandleMealDraft
         return true;
     }
 
+    /** Returns the intent for actions handled by HandleQuestion. */
+    public function routeText(array $message, NutritionProfile $profile, int $chatId, DiaryTextComposition $composition): string
+    {
+        $text = trim((string) ($message['text'] ?? ''));
+        $replyId = (int) ($message['reply_to_message']['message_id'] ?? 0);
+        $reply = $replyId > 0 ? MealDraftTarget::fromReply($profile, $chatId, $replyId) : null;
+        $open = $this->openDrafts($profile, $chatId);
+        $draft = $this->relatedDraft($open, $reply, $replyId);
+        $intent = DiaryIntent::classify($text, $draft !== null, $reply !== null, $draft?->question);
+
+        if ($intent === 'correct_draft' && $draft?->state === 'ready') {
+            $this->correct($draft, $profile, $text);
+
+            return 'handled';
+        }
+
+        if ($intent === 'move_photo' && MealDraftTarget::type($text) !== null) {
+            if ($this->setDestination($profile, $chatId, $message, $reply, $replyId, $open, $draft)) {
+                return 'handled';
+            }
+        }
+
+        if ($intent === 'add_food' || $intent === 'meal_report') {
+            $reference = $this->messageTime($message, $profile);
+            $reports = $composition->extract($text, $reference, addition: $intent === 'add_food');
+            if ($reports === [] || collect($reports)->every(fn (array $report) => $report['items'] === [])) {
+                $this->telegram($profile)->send('Напиши, какие продукты и порции нужно записать.', chatId: $chatId);
+
+                return 'handled';
+            }
+            if ($intent === 'add_food') {
+                $this->addFood($profile, $chatId, $message, $reports[0], $reply, $draft, $reference);
+            } else {
+                foreach ($reports as $index => $report) {
+                    if ($report['items'] !== []) {
+                        $this->recordTextMeal($message, $profile, $chatId, $report, $index);
+                    }
+                }
+            }
+
+            return 'handled';
+        }
+
+        return $intent;
+    }
+
+    private function setDestination(NutritionProfile $profile, int $chatId, array $message, ?NutritionMealDraft $reply, int $replyId, Collection $open, ?NutritionMealDraft $draft): bool
+    {
+        $text = trim((string) ($message['text'] ?? ''));
+        $type = MealDraftTarget::type($text);
+        if ($type === null) {
+            return false;
+        }
+        $addition = MealDraftTarget::addition($text);
+
+        if ($draft === null && $reply?->state === 'confirmed' && $addition) {
+            $this->offerMove($reply, $profile, $replyId, $text);
+
+            return true;
+        }
+        if ($draft !== null) {
+            $updated = $this->change($draft, fn (NutritionMealDraft $current) => MealDraftTarget::apply($current, $profile, $text));
+            if ($updated !== null && $updated->state === 'ready') {
+                $this->messages->show($updated, $profile);
+            }
+
+            return true;
+        }
+        if ($open->count() > 1) {
+            $this->telegram($profile)->send('Есть несколько фото. Ответь этой командой на нужное фото или на вопрос к нему.', chatId: $chatId);
+
+            return true;
+        }
+        if ($addition) {
+            $recent = $this->drafts($profile, $chatId)->where('state', 'confirmed')
+                ->where('updated_at', '>=', now()->subMinutes(30))->latest('id')->limit(2)->get();
+            if ($recent->count() === 1) {
+                $this->offerMove($recent->first(), $profile, 0, $text);
+            } else {
+                $this->telegram($profile)->send('Ответь этой командой на фото, которое хочешь переместить.', chatId: $chatId);
+            }
+
+            return true;
+        }
+        if ($type === MealDiary::EXTRA_SNACK) {
+            $this->recordTextSnack($message, $profile, $chatId, [], 0);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private function openDrafts(NutritionProfile $profile, int $chatId): Collection
+    {
+        return $this->drafts($profile, $chatId)->whereIn('state', NutritionMealDraft::OPEN_STATES)
+            ->where('updated_at', '>=', now()->subMinutes(30))->latest('id')->limit(4)->get();
+    }
+
+    private function relatedDraft(Collection $open, ?NutritionMealDraft $reply, int $replyId): ?NutritionMealDraft
+    {
+        if ($replyId > 0) {
+            return in_array($reply?->state, NutritionMealDraft::OPEN_STATES, true) ? $reply : null;
+        }
+        $editing = $open->where('editing', true);
+
+        return match (true) {
+            $editing->count() === 1 => $editing->first(),
+            $open->count() === 1 => $open->first(),
+            default => null,
+        };
+    }
+
+    private function messageTime(array $message, NutritionProfile $profile): CarbonImmutable
+    {
+        return CarbonImmutable::createFromTimestampUTC((int) ($message['date'] ?? $profile->now()->timestamp))
+            ->setTimezone($profile->tz());
+    }
+
+    private function addFood(NutritionProfile $profile, int $chatId, array $message, array $report, ?NutritionMealDraft $reply, ?NutritionMealDraft $draft, CarbonImmutable $reference): void
+    {
+        $items = $report['items'];
+        $type = $report['meal'];
+        $date = $report['date'] ?? $reference->toDateString();
+        $isReplyToDraft = $reply !== null && $draft?->id === $reply->id;
+        $matchesOpenDraft = $reply === null && $draft !== null
+            && ($type === null || $draft->target_type === $type) && $report['date'] === null;
+        if ($draft !== null && ($isReplyToDraft || $matchesOpenDraft)) {
+            $updated = $this->change($draft, fn (NutritionMealDraft $current) => $current->fill([
+                'proposed_items' => MealDiary::merge($current->proposed_items ?? [], $items),
+                'editing' => false,
+            ]));
+            if ($updated?->state === 'ready') {
+                $this->messages->show($updated, $profile);
+            }
+
+            return;
+        }
+
+        $entries = MealDiary::entries($profile)->whereDate('meal_date', $date);
+        if ($reply?->state === 'confirmed' && $reply->entry_id !== null) {
+            $entries = MealDiary::entries($profile)->whereKey($reply->entry_id);
+        } elseif ($type !== null) {
+            $entries->where('type', $type);
+        } else {
+            $recent = $this->drafts($profile, $chatId)->where('state', 'confirmed')
+                ->where('updated_at', '>=', now()->subMinutes(30))->select('entry_id');
+            $entries->whereIn('id', $recent);
+        }
+        $matches = $entries->limit(2)->get();
+        if ($matches->count() !== 1) {
+            $this->telegram($profile)->send('Уточни, к какому приёму добавить продукты. Можно ответить на сообщение с записью.', chatId: $chatId);
+
+            return;
+        }
+        $entry = $matches->first();
+        $messageId = (int) ($message['message_id'] ?? 0);
+        $addition = DB::transaction(function () use ($profile, $chatId, $entry, $messageId, $items): ?NutritionMealDraft {
+            NutritionProfile::query()->whereKey($profile->id)->lockForUpdate()->firstOrFail();
+            if ($messageId > 0 && $this->drafts($profile, $chatId)->where('text_message_id', $messageId)->exists()) {
+                return null;
+            }
+
+            return NutritionMealDraft::query()->create([
+                'profile_id' => $profile->id, 'chat_id' => $chatId, 'text_message_id' => $messageId ?: null,
+                'text_report_index' => 0, 'target_type' => $entry->type, 'target_explicit' => true,
+                'target_entry_id' => $entry->id, 'target_planned_meal_id' => $entry->planned_meal_id,
+                'target_version' => $entry->version, 'target_addition' => true, 'eaten_timestamp' => $entry->eaten_timestamp,
+                'collect_until' => now()->timestamp, 'state' => 'ready', 'proposed_items' => $items,
+            ]);
+        }, attempts: 3);
+        if ($addition !== null) {
+            $this->messages->show($addition, $profile);
+        }
+    }
+
     public function recordTextSnack(array $message, NutritionProfile $profile, int $chatId, array $report, int $index): void
+    {
+        $this->recordTextMeal($message, $profile, $chatId, ['meal' => MealDiary::EXTRA_SNACK, ...$report], $index);
+    }
+
+    private function recordTextMeal(array $message, NutritionProfile $profile, int $chatId, array $report, int $index): void
     {
         $text = (string) ($message['text'] ?? '');
         $messageId = (int) ($message['message_id'] ?? 0);
-        $reference = CarbonImmutable::createFromTimestampUTC((int) ($message['date'] ?? $profile->now()->timestamp))
-            ->setTimezone($profile->tz());
+        $reference = $this->messageTime($message, $profile);
         $date = $report['date'] ?? MealDraftTarget::date($text, $reference);
         $at = $date === null ? $reference : CarbonImmutable::parse($date.' '.$reference->format('H:i:s'), $profile->tz());
         if (isset($report['time'])) {
             $at = $at->setTimeFromTimeString($report['time']);
         }
+        $type = $report['meal'] ?? null;
+        $isSnack = $type === MealDiary::EXTRA_SNACK;
         $items = $report['items'] ?? [];
         if ($items === [] && filled($report['food'] ?? null)) {
             $items = DiaryPhotoAnalysis::items([['name' => $report['food']]]);
         }
 
-        [$draft, $result] = DB::transaction(function () use ($profile, $chatId, $messageId, $index, $at, $items): array {
+        [$draft, $result] = DB::transaction(function () use ($profile, $chatId, $messageId, $index, $at, $items, $type, $isSnack): array {
             NutritionProfile::query()->whereKey($profile->id)->lockForUpdate()->firstOrFail();
             $existing = $messageId > 0 ? $this->drafts($profile, $chatId)
                 ->where('text_message_id', $messageId)->where('text_report_index', $index)->first() : null;
@@ -138,14 +274,24 @@ class HandleMealDraft
                 return [$existing, null];
             }
 
-            $draft = NutritionMealDraft::query()->create([
-                'profile_id' => $profile->id, 'chat_id' => $chatId, 'text_message_id' => $messageId > 0 ? $messageId : null,
-                'text_report_index' => $index, 'target_type' => MealDiary::EXTRA_SNACK, 'target_explicit' => true,
-                'eaten_timestamp' => $at->timestamp, 'collect_until' => now()->timestamp,
+            $draft = new NutritionMealDraft([
+                'profile_id' => $profile->id, 'chat_id' => $chatId, 'text_message_id' => $messageId ?: null,
+                'text_report_index' => $index, 'eaten_timestamp' => $at->timestamp, 'collect_until' => now()->timestamp,
                 'state' => 'ready', 'proposed_items' => $items, 'editing' => $items === [],
             ]);
+            if ($isSnack) {
+                MealDraftTarget::choose($draft, $profile, 'snack');
+            } elseif (in_array($type, MealPlan::TYPES, true)) {
+                Planner::ensureDay($profile, $at);
+                $slot = NutritionMeal::query()->where('profile_id', $profile->id)
+                    ->whereDate('date', $at->toDateString())->where('type', $type)->firstOrFail();
+                MealDraftTarget::choose($draft, $profile, 's'.$slot->id);
+            } else {
+                MealDraftTarget::suggest($draft, $profile, $at);
+            }
+            $draft->save();
 
-            return [$draft, $items === [] ? 'prompt' : $this->confirmation->handle($draft, $profile, $draft->version)];
+            return [$draft, $isSnack && $items !== [] ? $this->confirmation->handle($draft, $profile, $draft->version) : 'prompt'];
         }, attempts: 3);
 
         if ($result === 'saved') {

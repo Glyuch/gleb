@@ -132,9 +132,16 @@ function fakeDiaryRequests(string $kind = 'food'): void
             $count = count($input) - 1;
             if ($count > 0 && $kind === 'steps') {
                 $payload = ['frames' => [['kind' => 'steps', 'steps' => 8120]]];
+            } elseif ($count > 0 && $kind === 'uncertain') {
+                $payload = ['frames' => [[
+                    'kind' => 'food', 'items' => [['name' => 'Печенье'], ['name' => 'Фрукт']],
+                    'uncertainty' => ['field' => 'product', 'subject' => 'фрукт'],
+                ]]];
             } elseif ($count > 0) {
                 $foods = $count === 2 ? ['Гречка', 'Курица'] : ['Салат'];
                 $payload = ['frames' => array_map(fn (string $food) => ['kind' => 'food', 'items' => [['name' => $food]], 'question' => null], $foods)];
+            } elseif ($kind === 'uncertain' && str_contains($prompt, 'Это груша')) {
+                $payload = ['items' => [['name' => 'Печенье'], ['name' => 'Груша']]];
             } elseif (str_contains($prompt, 'только огурец')) {
                 $payload = ['items' => [['name' => 'Огурец']]];
             } elseif (str_contains($prompt, 'Поправь список')) {
@@ -266,16 +273,18 @@ it('records a text snack once and preserves the scheduled meals and windows', fu
     Http::preventStrayRequests();
     Http::fake([
         'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 9000]]),
-        'api.openai.com/*' => function ($request) {
-            $prompt = $request['input'][0]['content'][0]['text'];
-            expect($prompt)->toContain('meal="extra_snack"');
-            $payload = str_contains($prompt, 'Сообщение клиента: Можно перекусить?')
-                ? ['intent' => 'question', 'reports' => [], 'reply' => 'Это вопрос.']
-                : ['intent' => 'meal_report', 'reports' => [[
-                    'meal' => 'extra_snack', 'time' => '11:10', 'items' => [['name' => 'Яблоко', 'portion' => '1 шт.']],
-                ]]];
+        'api.openai.com/v1/decisions' => function ($request) {
+            $input = json_decode($request['input'], true);
 
-            return Http::response(nutritionAiResponse(json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)));
+            return Http::response(diaryDecision($input['message'] === 'Можно перекусить?' ? 'question' : 'meal_report'));
+        },
+        'api.openai.com/v1/responses' => function ($request) {
+            if (! isset($request['text']['format'])) {
+                return Http::response(nutritionAiResponse('Это вопрос.'));
+            }
+            $report = ['meal' => 'extra_snack', 'time' => '11:10', 'items' => [['name' => 'Яблоко', 'portion' => '1 шт.']]];
+
+            return Http::response(nutritionAiResponse(json_encode(['reports' => [$report]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)));
         },
     ]);
 
@@ -294,9 +303,9 @@ it('records a text snack once and preserves the scheduled meals and windows', fu
 
     diaryText(101, -100500, '/today');
     diaryText(101, -100500, 'Что я ел на перекус?');
-    Http::assertSent(fn ($request) => str_contains($request['text'] ?? '', 'План на сегодня')
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/sendMessage') && str_contains($request['text'] ?? '', 'План на сегодня')
         && str_contains($request['text'] ?? '', 'Перекус вне плана (в 11:10) — Яблоко'));
-    Http::assertSent(fn ($request) => str_contains($request['text'] ?? '', 'Перекус вне плана · 11:10 — Яблоко'));
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/sendMessage') && str_contains($request['text'] ?? '', 'Перекус вне плана · 11:10 — Яблоко'));
 });
 
 it('offers a separate snack button and saves it without consuming the afternoon slot', function () {
@@ -404,4 +413,107 @@ it('uses the meal order before lunch and asks when no meal is plausible', functi
         ->and(NutritionMealEntry::query()->count())->toBe(0);
     Http::assertSent(fn ($request) => str_contains($request['text'] ?? '', 'выбери приём')
         && ! str_contains(json_encode($request['reply_markup']), ':ok:'));
+});
+
+function diaryDecision(string $choice, float $probability = 0.96, string $alternative = 'unclear'): array
+{
+    return ['answers' => [[
+        'type' => 'choice', 'choice' => $choice, 'probabilities' => [
+            ['value' => $choice, 'probability' => $probability],
+            ['value' => $alternative, 'probability' => 1 - $probability],
+        ],
+    ]]];
+}
+
+it('routes a text addition separately from extraction and evaluates only the confirmed combined meal', function () {
+    config(['nutrition.photo_diary' => true, 'nutrition.bot_token' => '777:test', 'nutrition.openai_key' => 'test']);
+    $this->travelTo(CarbonImmutable::parse('2026-12-07 09:27:00', 'Europe/Moscow'));
+    $profile = nutritionProfile(['telegram_user_id' => 101, 'main_chat_id' => -100500]);
+    $other = nutritionProfile(['telegram_user_id' => 102, 'main_chat_id' => -100500, 'is_admin' => false]);
+    $at = $profile->now()->subMinutes(5);
+    $makeBreakfast = fn ($owner) => NutritionMealEntry::query()->create([
+        'profile_id' => $owner->id, 'meal_date' => $at->toDateString(), 'type' => 'breakfast',
+        'eaten_timestamp' => $at->timestamp, 'composition' => [['name' => 'Творог', 'portion' => '120 г']],
+    ]);
+    $entry = $makeBreakfast($profile);
+    $otherEntry = $makeBreakfast($other);
+    Queue::fake();
+    Http::preventStrayRequests();
+    Http::fake([
+        'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 9000]]),
+        'api.openai.com/v1/decisions' => Http::response(diaryDecision('add_food')),
+        'api.openai.com/v1/responses' => function ($request) {
+            if (($request['text']['format']['name'] ?? null) === 'diary_composition') {
+                $payload = ['reports' => [[
+                    'meal' => 'breakfast', 'date' => null, 'time' => null,
+                    'items' => [['name' => 'Печенье'], ['name' => 'Груша', 'portion' => '½']],
+                ]]];
+            } else {
+                expect($request['input'][0]['content'][0]['text'])->toContain('Творог', 'Печенье', 'Груша');
+                $payload = ['feedback' => 'Разбор подтверждённого завтрака.', 'score' => 8, 'composition_ok' => true];
+            }
+
+            return Http::response(nutritionAiResponse(json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)));
+        },
+    ]);
+
+    diaryText(101, -100500, 'Добавь в завтрак печенье и пол груши', messageId: 6450);
+    $draft = NutritionMealDraft::query()->sole();
+    expect($draft->target_entry_id)->toBe($entry->id)
+        ->and($draft->source_photo_id)->toBeNull()
+        ->and(array_column($entry->refresh()->composition, 'name'))->toBe(['Творог'])
+        ->and(array_column($draft->proposed_items, 'name'))->toBe(['Печенье', 'Груша']);
+    Queue::assertNotPushed(EvaluateNutritionMealEntry::class);
+    $requests = Http::recorded()->pluck('0')->filter(fn ($request) => str_contains($request->url(), 'api.openai.com'))->values();
+    expect($requests->map(fn ($request) => basename($request->url()))->all())->toBe(['decisions', 'responses'])
+        ->and($requests[0]['model'])->toBe('gpt-6-luna')
+        ->and($requests[1]['model'])->toBe('gpt-5.4-mini')
+        ->and($requests[1]['text']['format']['strict'])->toBeTrue();
+
+    diaryCallback(101, -100500, $draft, 'ok');
+    $entry->refresh();
+    expect(array_column($entry->composition, 'name'))->toBe(['Творог', 'Печенье', 'Груша'])
+        ->and($entry->eaten_timestamp)->toBe($at->timestamp)
+        ->and($otherEntry->refresh()->composition)->toBe([['name' => 'Творог', 'portion' => '120 г']]);
+    Queue::assertPushed(EvaluateNutritionMealEntry::class, 1);
+    app()->call([(new EvaluateNutritionMealEntry($draft->id, $entry->version)), 'handle']);
+    expect($entry->refresh()->score)->toBe(8);
+});
+
+it('asks for clarification when decision choices are close without extracting or adding a meal', function () {
+    config(['nutrition.photo_diary' => true, 'nutrition.bot_token' => '777:test', 'nutrition.openai_key' => 'test']);
+    nutritionProfile(['telegram_user_id' => 101, 'main_chat_id' => -100500]);
+    Http::preventStrayRequests();
+    Http::fake([
+        'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 9000]]),
+        'api.openai.com/v1/decisions' => Http::response(diaryDecision('add_food', 0.53, 'question')),
+    ]);
+
+    diaryText(101, -100500, 'А если ещё грушу', messageId: 6451);
+
+    expect(NutritionMealDraft::query()->count())->toBe(0);
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/responses'));
+    Http::assertSent(fn ($request) => str_contains($request['text'] ?? '', 'Уточни, пожалуйста, что сделать'));
+});
+
+it('applies a clarification to the photo being edited when another draft is open', function () {
+    config(['nutrition.photo_diary' => true, 'nutrition.bot_token' => '777:test', 'nutrition.openai_key' => 'test']);
+    $this->travelTo(CarbonImmutable::parse('2026-12-07 09:30:00', 'Europe/Moscow'));
+    nutritionProfile(['telegram_user_id' => 101, 'main_chat_id' => -100500]);
+    Queue::fake();
+    fakeDiaryRequests('uncertain');
+
+    diaryPhoto(101, -100500, 6452, 'Завтрак');
+    $first = NutritionMealDraft::query()->sole();
+    analyzeDiaryDraft($first);
+    diaryPhoto(101, -100500, 6453, 'Завтрак');
+    $second = NutritionMealDraft::query()->latest('id')->firstOrFail();
+    analyzeDiaryDraft($second);
+    diaryCallback(101, -100500, $second->refresh(), 'edit');
+    diaryText(101, -100500, 'Это груша');
+
+    expect(array_column($first->refresh()->proposed_items, 'name'))->toBe(['Печенье', 'Фрукт'])
+        ->and(array_column($second->refresh()->proposed_items, 'name'))->toBe(['Печенье', 'Груша'])
+        ->and(NutritionMealEntry::query()->count())->toBe(0);
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/decisions'));
 });

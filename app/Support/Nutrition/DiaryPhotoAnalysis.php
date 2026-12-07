@@ -10,8 +10,8 @@ class DiaryPhotoAnalysis
     public function inspect(array $images): ?array
     {
         $prompt = <<<'PROMPT'
-            Верни только JSON {"frames":[{"kind":"food|steps|other","items":[{"name":"продукт","portion":"известное количество","preparation":"способ"}],"question":"короткий вопрос или null","steps":null}]}.
-            Один элемент frames на каждое фото, в том же порядке. Фото еды: перечисли различимые продукты, неизвестные количества опусти, задай один конкретный вопрос, если детали не видны. Скрин шагомера: верни явное число шагов в steps. Для иных фото ставь other. Опирайся на видимое, без оценки рациона и без догадок о калориях.
+            Верни только JSON {"frames":[{"kind":"food|steps|other","items":[{"name":"продукт","portion":"известное количество","preparation":"способ"}],"uncertainty":{"field":"product|portion|preparation|ingredients","subject":"название блюда или продукта"},"steps":null}]}.
+            Один элемент frames на каждое фото, в том же порядке. Фото еды: перечисли различимые продукты, неизвестные количества опусти, если нужна одна деталь, укажи её тип и объект в uncertainty. Если всё различимо, верни uncertainty=null. Сам вопрос не формулируй. Скрин шагомера: верни явное число шагов в steps. Для иных фото ставь other. Опирайся на видимое, без оценки рациона и без догадок о калориях.
             PROMPT;
         $frames = self::decode(OpenAI::visionBatch($images, $prompt, 1200, instructions: 'Ты распознаёшь фото для дневника питания. Ответь по-русски.'))['frames'] ?? null;
         if (! is_array($frames) || ! array_is_list($frames) || count($frames) !== count($images)) {
@@ -26,10 +26,27 @@ class DiaryPhotoAnalysis
             return [
                 'kind' => $frame['kind'],
                 'items' => self::items($frame['items'] ?? []),
-                'question' => is_string($frame['question'] ?? null) ? mb_substr(trim($frame['question']), 0, 220) : null,
+                'question' => self::question($frame['uncertainty'] ?? null),
                 'steps' => is_int($frame['steps'] ?? null) && $frame['steps'] >= 0 && $frame['steps'] <= 100000 ? $frame['steps'] : null,
             ];
         }, $frames);
+    }
+
+    private static function question(mixed $uncertainty): ?string
+    {
+        if (! is_array($uncertainty)) {
+            return null;
+        }
+        $subject = is_string($uncertainty['subject'] ?? null) ? mb_substr(trim($uncertainty['subject']), 0, 80) : '';
+        $item = $subject === '' ? '' : ' «'.$subject.'»';
+
+        return match ($uncertainty['field'] ?? null) {
+            'product' => $subject === '' ? 'Что это за продукт?' : 'Что за продукт на фото'.$item.'?',
+            'portion' => 'Какой была порция'.$item.'?',
+            'preparation' => 'Как приготовили'.$item.'?',
+            'ingredients' => 'Что входило в состав'.$item.'?',
+            default => null,
+        };
     }
 
     public function revise(array $items, string $correction): ?array

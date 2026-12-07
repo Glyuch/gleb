@@ -42,6 +42,9 @@ class ConfirmMealDraft
             }
             if ($entry !== null && $entry->cancelled_at === null && $draft->target_version !== $entry->version) {
                 $draft->fill(['target_entry_id' => $entry->id, 'target_version' => $entry->version]);
+                if ($draft->replaces_composition) {
+                    $draft->fill(['proposed_items' => $entry->composition, 'editing' => true]);
+                }
                 $draft->version++;
                 $draft->save();
 

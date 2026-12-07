@@ -13,6 +13,7 @@ return [
     'models' => [
         'vision' => 'gpt-5.4-mini',
         'fast' => 'gpt-5.4-mini',
+        'intent' => 'gpt-6-luna',
         'chat' => 'gpt-5.4-mini',
         'checkup' => 'gpt-6.2-sol',
     ],

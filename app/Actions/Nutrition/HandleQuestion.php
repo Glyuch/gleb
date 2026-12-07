@@ -6,7 +6,9 @@ use App\Models\NutritionMeal;
 use App\Models\NutritionMessage;
 use App\Models\NutritionProfile;
 use App\Support\Nutrition\Address;
+use App\Support\Nutrition\DiaryTextComposition;
 use App\Support\Nutrition\MealDiary;
+use App\Support\Nutrition\MealDraftTarget;
 use App\Support\Nutrition\MealIntent;
 use App\Support\Nutrition\MealLogger;
 use App\Support\Nutrition\MealPlan;
@@ -40,19 +42,24 @@ class HandleQuestion
             return;
         }
 
+        if (config('nutrition.photo_diary') && $chatId !== null) {
+            $intent = app(HandleMealDraft::class)->routeText($update['message'] ?? [], $profile, $chatId, app(DiaryTextComposition::class));
+            match ($intent) {
+                'handled' => null,
+                'correct_meal' => $this->correctMeal($tg, $profile, $text, $now, $chatId, MealDraftTarget::type($text)),
+                'cancel_meal', 'replace_photo' => $this->cancelMeal($tg, $profile, $now, $chatId, MealDraftTarget::type($text), $intent === 'replace_photo'),
+                'question', 'other' => $this->answer($tg, $profile, $text, $now, $chatId),
+                default => $tg->send('Уточни, пожалуйста, что сделать: записать приём, дополнить фото или ответить на вопрос?', chatId: $chatId),
+            };
+
+            return;
+        }
+
         $intent = MealIntent::classify($profile, $text, $now, $chatId);
 
         // ИИ недоступен/невалидный JSON → фолбэк: обычный ответ на вопрос.
         if ($intent === null) {
-            $answer = OpenAI::text(
-                PromptBuilder::dayContext($profile, $now, $chatId)."\n\nВопрос клиента: ".$text,
-                (string) config('nutrition.models.chat'),
-                800,
-                $profile,
-                instructions: $chatId !== null && $chatId < 0 ? PromptBuilder::system($profile, includePrivateProfile: false) : null,
-            );
-
-            $tg->send(Address::ensure($profile, $answer ?? 'Не смог сейчас ответить, попробуй ещё раз чуть позже 🙏'), chatId: $chatId);
+            $this->answer($tg, $profile, $text, $now, $chatId);
 
             return;
         }
@@ -73,23 +80,26 @@ class HandleQuestion
 
         // Отчёт о еде — записываем приёмы; иначе отправляем ответ ИИ.
         if ($intent['intent'] === 'meal_report' && $intent['reports'] !== []) {
-            $planned = [];
-            foreach ($intent['reports'] as $index => $report) {
-                if ($report['meal'] === MealDiary::EXTRA_SNACK && $chatId !== null) {
-                    app(HandleMealDraft::class)->recordTextSnack($update['message'], $profile, $chatId, $report, $index);
-                } else {
-                    $planned[] = $report;
-                }
-            }
-
-            if ($planned !== []) {
-                MealLogger::logReports($update, $profile, $now, $planned, $intent['reply']);
-            }
+            MealLogger::logReports($update, $profile, $now, $intent['reports'], $intent['reply']);
 
             return;
         }
 
         $tg->send(Address::ensure($profile, $intent['reply'] !== '' ? $intent['reply'] : 'Не смог сейчас ответить, попробуй ещё раз чуть позже 🙏'), chatId: $chatId);
+    }
+
+    private function answer(TelegramClient $tg, NutritionProfile $profile, string $text, CarbonImmutable $now, ?int $chatId): void
+    {
+        $instructions = PromptBuilder::system($profile, includePrivateProfile: $chatId === null || $chatId >= 0);
+        $answer = OpenAI::text(
+            PromptBuilder::dayContext($profile, $now, $chatId)."\n\nСообщение клиента: ".$text,
+            (string) config('nutrition.models.chat'),
+            800,
+            $profile,
+            instructions: $instructions."\nОтветь на сообщение без утверждений о записи, исправлении или удалении данных.",
+        );
+
+        $tg->send(Address::ensure($profile, $answer ?? 'Не смог сейчас ответить, попробуй ещё раз чуть позже 🙏'), chatId: $chatId);
     }
 
     /**

@@ -39,6 +39,15 @@ class MealDraftTarget
         return preg_match('/добав(?:ь|ься|ить|ляю)|прикреп(?:и|ить)|перенес(?:и|ти)|перенести/iu', $text) === 1;
     }
 
+    public static function destinationCommand(string $text): bool
+    {
+        $types = implode('|', [...self::TYPES, 'перекус[ауме]?']);
+        $prefix = '(?:(?:(?:добавь(?:те)?|добавить|прикрепи(?:те)?|прикрепить|перенеси(?:те)?|перенести)\s+(?:(?:это\s+)?фото\s+|это\s+)?(?:в|на|к)\s+)|это\s+)?';
+        $when = '(?:\s+(?:сегодня|вчера|позавчера|\d{4}-\d{2}-\d{2}|в\s+\d{1,2}:\d{2}))*';
+
+        return preg_match('/^'.$prefix.'(?:(?:внеплановый|ранний|вчерашнему|сегодняшнему)\s+)?(?:'.$types.')'.$when.'[.!]?$/iuD', $text) === 1;
+    }
+
     public static function date(string $text, CarbonImmutable $reference): ?string
     {
         if (preg_match('/\b(\d{4}-\d{2}-\d{2})\b/u', $text, $match)) {
@@ -195,13 +204,13 @@ class MealDraftTarget
         return true;
     }
 
-    public static function recent(NutritionMealDraft $draft, NutritionProfile $profile): Collection
+    public static function recent(NutritionMealDraft $draft, NutritionProfile $profile, bool $matchType = true): Collection
     {
         $date = $draft->target_date?->toDateString();
         $from = $date ?? $profile->now()->subDays(6)->toDateString();
 
         return MealDiary::history($profile, $from, $date, 35)
-            ->filter(fn (array $row) => $draft->target_type === null || $draft->target_type === $row['type'])
+            ->filter(fn (array $row) => ! $matchType || $draft->target_type === null || $draft->target_type === $row['type'])
             ->values();
     }
 

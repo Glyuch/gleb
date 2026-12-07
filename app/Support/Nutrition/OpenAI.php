@@ -5,17 +5,18 @@ namespace App\Support\Nutrition;
 use App\Models\NutritionProfile;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class OpenAI
 {
-    private const ENDPOINT = 'https://api.openai.com/v1/responses';
+    private const BASE_URL = 'https://api.openai.com/v1/';
 
-    public static function text(string $prompt, string $model, int $maxTokens = 1024, ?NutritionProfile $profile = null, ?string $instructions = null): ?string
+    public static function text(string $prompt, string $model, int $maxTokens = 1024, ?NutritionProfile $profile = null, ?string $instructions = null, ?array $format = null): ?string
     {
-        return self::respond([['type' => 'input_text', 'text' => $prompt]], $model, $maxTokens, $profile, $instructions);
+        return self::respond([['type' => 'input_text', 'text' => $prompt]], $model, $maxTokens, $profile, $instructions, $format);
     }
 
     /** @param  array{media_type: string, data: string}  $image */
@@ -37,50 +38,41 @@ class OpenAI
         return self::respond($content, (string) config('nutrition.models.vision'), $maxTokens, $profile, $instructions);
     }
 
-    /** @param  list<array<string, string>>  $content */
-    private static function respond(array $content, string $model, int $maxTokens, ?NutritionProfile $profile, ?string $instructions = null): ?string
+    public static function decide(string $input, string $instructions, array $choices): ?array
     {
-        $key = config('nutrition.openai_key');
-        if (blank($key)) {
-            Log::warning('Nutrition OpenAI: ключ API не настроен.');
+        $model = (string) config('nutrition.models.intent');
+        $response = self::request('decisions', $model, [
+            'model' => $model,
+            'input' => $input,
+            'questions' => [[
+                'type' => 'choice',
+                'name' => 'intent',
+                'instructions' => $instructions,
+                'choices' => $choices,
+            ]],
+        ], timeout: 8);
 
-            return null;
+        $answer = $response?->json('answers.0');
+
+        return is_array($answer) && ($answer['type'] ?? null) === 'choice' ? $answer : null;
+    }
+
+    /** @param  list<array<string, string>>  $content */
+    private static function respond(array $content, string $model, int $maxTokens, ?NutritionProfile $profile, ?string $instructions = null, ?array $format = null): ?string
+    {
+        $payload = [
+            'model' => $model,
+            'instructions' => $instructions ?? PromptBuilder::system($profile),
+            'input' => [['role' => 'user', 'content' => $content]],
+            'max_output_tokens' => $maxTokens,
+            'store' => false,
+        ];
+        if ($format !== null) {
+            $payload['text'] = ['format' => $format];
         }
 
-        $request = Http::withToken($key);
-        $proxy = config('nutrition.proxy_url');
-        if (filled($proxy)) {
-            $request->withOptions(['proxy' => $proxy]);
-        }
-
-        try {
-            $response = $request
-                ->connectTimeout(5)
-                ->timeout(30)
-                ->retry(2, 1000, fn (Throwable $e): bool => $e instanceof ConnectionException
-                    || ($e instanceof RequestException && $e->response->serverError()), throw: false)
-                ->post(self::ENDPOINT, [
-                    'model' => $model,
-                    'instructions' => $instructions ?? PromptBuilder::system($profile),
-                    'input' => [
-                        ['role' => 'user', 'content' => $content],
-                    ],
-                    'max_output_tokens' => $maxTokens,
-                    'store' => false,
-                ]);
-        } catch (ConnectionException) {
-            Log::warning('Nutrition OpenAI: ошибка соединения.', ['model' => $model]);
-
-            return null;
-        }
-
-        if (! $response->successful()) {
-            Log::warning('Nutrition OpenAI: запрос неуспешен.', [
-                'model' => $model,
-                'status' => $response->status(),
-                'request_id' => $response->header('x-request-id'),
-            ]);
-
+        $response = self::request('responses', $model, $payload);
+        if ($response === null) {
             return null;
         }
 
@@ -105,5 +97,47 @@ class OpenAI
         }
 
         return $text;
+    }
+
+    private static function request(string $endpoint, string $model, array $payload, int $timeout = 30): ?Response
+    {
+        $key = config('nutrition.openai_key');
+        if (blank($key)) {
+            Log::warning('Nutrition OpenAI: ключ API не настроен.');
+
+            return null;
+        }
+
+        $request = Http::withToken($key);
+        $proxy = config('nutrition.proxy_url');
+        if (filled($proxy)) {
+            $request->withOptions(['proxy' => $proxy]);
+        }
+
+        try {
+            $response = $request
+                ->connectTimeout(5)
+                ->timeout($timeout)
+                ->retry(2, 1000, fn (Throwable $e): bool => $e instanceof ConnectionException
+                    || ($e instanceof RequestException && $e->response->serverError()), throw: false)
+                ->post(self::BASE_URL.$endpoint, $payload);
+        } catch (ConnectionException) {
+            Log::warning('Nutrition OpenAI: ошибка соединения.', ['model' => $model, 'endpoint' => $endpoint]);
+
+            return null;
+        }
+
+        if (! $response->successful()) {
+            Log::warning('Nutrition OpenAI: запрос неуспешен.', [
+                'model' => $model,
+                'endpoint' => $endpoint,
+                'status' => $response->status(),
+                'request_id' => $response->header('x-request-id'),
+            ]);
+
+            return null;
+        }
+
+        return $response;
     }
 }

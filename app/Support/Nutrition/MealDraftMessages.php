@@ -52,7 +52,7 @@ class MealDraftMessages
                 }
             } else {
                 $lines[] = $draft->text_report_index !== null
-                    ? 'Напиши, что было на перекус, ответом на это сообщение.'
+                    ? 'Напиши, что было в этом приёме, ответом на это сообщение.'
                     : 'Напиши, что было на фото, ответом на это сообщение.';
             }
 
@@ -71,7 +71,7 @@ class MealDraftMessages
         }
 
         if ($chooseTarget || $needsTarget) {
-            foreach (MealDraftTarget::recent($draft, $profile)->take(6) as $row) {
+            foreach (MealDraftTarget::recent($draft, $profile, matchType: $needsTarget)->take(6) as $row) {
                 $label = $row['label'].' · '.substr($row['date'], 5).($row['time'] !== null ? ' '.$row['time'] : '');
                 $buttons[] = [$this->button($draft, $label, 'set', MealDraftTarget::code($row))];
             }
