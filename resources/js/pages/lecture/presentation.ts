@@ -37,6 +37,8 @@ export function stepCount(scene: Scene): number {
                 pitch: 4,
                 finish: scene.poll ? 5 : 2,
                 payment: 4,
+                'card-payment': 4,
+                'interbank-payment': 4,
                 credit: 4,
                 budget: 3,
                 insurance: 2,

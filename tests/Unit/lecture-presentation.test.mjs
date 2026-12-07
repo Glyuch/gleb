@@ -513,8 +513,26 @@ test('new portrait order ignores old stored positions and restores current-versi
 
 test('ecosystems lecture keeps the two-hour schedule, two polls and the interactive steps', () => {
     assert.equal(ecosystemsDuration, 120);
-    assert.equal(ecosystemsScenes.length, 30);
-    assert.equal(ecosystemsScenes[15].breakAfter, 5);
+    assert.equal(ecosystemsScenes.length, 32);
+    assert.equal(ecosystemsScenes[17].breakAfter, 5);
+    assert.deepEqual(
+        ecosystemsScenes.slice(3, 7).map((scene) => scene.kind),
+        ['poll', 'card-payment', 'interbank-payment', 'content'],
+    );
+
+    let position = { slide: 3, step: 3 };
+
+    for (const slide of [4, 5]) {
+        for (let step = 0; step < 4; step++) {
+            position = flow.movePosition(ecosystemsScenes, position, 1);
+            assert.deepEqual(position, { slide, step });
+        }
+    }
+
+    assert.deepEqual(flow.movePosition(ecosystemsScenes, position, 1), {
+        slide: 6,
+        step: 0,
+    });
     assert.equal(
         ecosystemsScenes
             .filter((scene) => scene.block === 3)
@@ -530,7 +548,7 @@ test('ecosystems lecture keeps the two-hour schedule, two polls and the interact
     const interactive = ecosystemsScenes.filter(
         (scene) => scene.body.layout === 'interactive',
     );
-    assert.deepEqual(interactive.map(flow.stepCount), [4, 4, 3, 2]);
+    assert.deepEqual(interactive.map(flow.stepCount), [4, 4, 4, 4, 3, 2]);
     for (const scene of ecosystemsScenes.filter((scene) => scene.recap)) {
         assert.ok(architectureScenes[scene.recap.slide - 1]);
     }

@@ -285,3 +285,49 @@ test('budget and insurance scenarios reconcile cash and profit', () => {
     assert.equal(stress.profit, -2);
     assert.equal(stress.combinedRatio, 106);
 });
+
+const EcosystemsInteraction = loadComponent(
+    resolve(root, 'resources/js/pages/lecture/ecosystems-interactions.tsx'),
+).default;
+
+test('Card payment distinguishes bidirectional authorisation, clearing, settlement and merchant payout', () => {
+    const expected = [
+        ['message', 'Сообщения в обе стороны', 'резервирует 60 000 ₽'],
+        ['message', 'Данные подтверждённых операций', 'Клиринговый центр'],
+        ['money', 'Деньги на счетах банков', 'Расчётный центр'],
+        ['money', 'Деньги на счёте магазина', 'за вычетом комиссии эквайринга'],
+    ];
+
+    expected.forEach(([kind, signal, detail], presentationStep) => {
+        const html = render(EcosystemsInteraction, {
+            model: 'card-payment',
+            presentationStep,
+        });
+        assert.ok(html.includes('data-kind="' + kind + '"'));
+        assert.ok(html.includes(signal));
+        assert.ok(html.includes(detail));
+    });
+});
+
+test('Interbank payment applies the two central bank entries before the beneficiary credit', () => {
+    const expected = [
+        ['Ожидает', 'Ожидает', 'Ожидает', 'Ожидает'],
+        ['−60 000 ₽', 'Ожидает', 'Ожидает', 'Ожидает'],
+        ['−60 000 ₽', '−60 000 ₽', '+60 000 ₽', 'Ожидает'],
+        ['−60 000 ₽', '−60 000 ₽', '+60 000 ₽', '+60 000 ₽'],
+    ];
+
+    expected.forEach((entries, presentationStep) => {
+        const html = render(EcosystemsInteraction, {
+            model: 'interbank-payment',
+            presentationStep,
+        });
+        assert.deepEqual(
+            Array.from(
+                html.matchAll(/<dd>([^<]+)<\/dd>/g),
+                (match) => match[1],
+            ),
+            entries,
+        );
+    });
+});

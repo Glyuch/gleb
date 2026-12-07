@@ -5,6 +5,12 @@ import {
     insuranceScenario,
 } from './ecosystems-finance';
 import { rubles } from './finance';
+import {
+    CardPayment,
+    InterbankPayment,
+    cardPaymentStages,
+    interbankPaymentStages,
+} from './payment-flows';
 import type { InteractionModel } from './web-scene';
 import './ecosystems.css';
 
@@ -89,6 +95,8 @@ const insuranceStages = [
 
 const stages = {
     payment: paymentStages,
+    'card-payment': cardPaymentStages,
+    'interbank-payment': interbankPaymentStages,
     credit: creditStages,
     budget: budgetStages,
     insurance: insuranceStages,
@@ -290,6 +298,8 @@ function Insurance({ step }: { step: number }) {
 
 const models = {
     payment: Payment,
+    'card-payment': CardPayment,
+    'interbank-payment': InterbankPayment,
     credit: Credit,
     budget: Budget,
     insurance: Insurance,
